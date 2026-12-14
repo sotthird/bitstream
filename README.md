@@ -1,106 +1,151 @@
 # Bitstream
 
-Send a file from a computer screen to a phone through the camera, as a moving stream of QR
-codes. Any file type works. The transfer itself uses no network: the file is never uploaded
-anywhere, it goes from the screen to the camera.
+**Optical file transfer from a computer screen to a smartphone camera.**
 
-On one iPhone (Safari) it reached about 80 KB/s: 1 MB in roughly 13 seconds, 5 MB in just
-over a minute. Your speed depends on the screen, the camera, the light and how steady you
-hold the phone.
+Bitstream encodes a file as a continuous sequence of QR codes. A phone pointed at the screen
+reconstructs the file and verifies its integrity. The transfer requires no cable, pairing or
+network connection, and the file is never uploaded to a server.
 
-## Requirements
+<p align="center">
+  <img src="docs/demo.gif" alt="Two QR codes side by side, changing in turn" width="552">
+</p>
 
-- A computer with Node.js 22 and a modern browser
-- An iPhone with Safari (the phone it was built for)
+<p align="center"><em>
+Demonstration, slowed to a few changes per second. The codes carry a real text file: open the
+Receive page on a phone and point it at the animation to receive it.
+</em></p>
 
-## Run it
+## Contents
+
+- [Features](#features)
+- [Performance](#performance)
+- [Getting started](#getting-started)
+- [Offline use](#offline-use)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Limitations](#limitations)
+- [Development](#development)
+
+## Features
+
+- **Any file type**, transferred byte for byte.
+- **Tolerant of missed frames.** A fountain code allows codes to be received in any order.
+- **Integrity checked.** Each file is verified against its SHA-256 fingerprint before it can
+  be saved.
+- **Compression** with Brotli, applied only when it reduces the size.
+- **Runs in the browser.** No installation is required on the phone.
+
+## Performance
+
+Measured on an iPhone using Safari, with two codes of 2900 bytes and the camera set to 720p:
+
+| File size | Approximate transfer time |
+|---|---|
+| 1 MB | 13 seconds |
+| 5 MB | Just over 1 minute |
+
+This corresponds to a throughput of about 80 KB/s. Results vary with the screen, camera,
+lighting and stability of the phone. Compressible files transfer faster.
+
+## Getting started
+
+### Requirements
+
+- A computer with Node.js 22 and a current web browser
+- An iPhone with Safari
+
+### Installation
 
     npm install
     npm run phone
 
-This builds the site and serves it over HTTPS, which iOS requires for camera access.
+The second command builds the site and serves it over HTTPS, which iOS requires for camera
+access.
 
-1. On the computer, open the `Local:` address it prints and choose **Send**.
-2. Scan the QR code on that page with the iPhone's Camera app (same Wi-Fi). It opens the
-   Receive page.
-3. On the phone, tap **Start camera** and hold it sideways.
-4. On the computer, choose a file and press **Start sending**.
-5. When it finishes, tap **Save file** on the phone.
+### Transferring a file
 
-The certificate is self-signed, so both browsers warn once. In Safari: **Show Details**, then
-**visit this website**. If the phone cannot connect, check the computer's firewall. Restart
-`npm run phone` after changing networks, since the address in the link code is fixed when the
-site is built.
+1. On the computer, open the `Local:` address shown in the terminal and select **Send**.
+2. Scan the displayed QR code with the iPhone's Camera app to open the Receive page. Both
+   devices must be on the same Wi-Fi network for this step.
+3. On the phone, tap **Start camera** and hold the device in landscape orientation.
+4. On the computer, choose a file and select **Start sending**.
+5. When the transfer completes, tap **Save file** on the phone.
 
-## Without Wi-Fi
+### Troubleshooting
 
-Wi-Fi is only needed to load the Receive page. To use it with no network at all:
+| Symptom | Resolution |
+|---|---|
+| Certificate warning | Expected, as the certificate is self-signed. In Safari, select **Show Details**, then **visit this website**. |
+| The phone cannot connect | Check the computer's firewall and that both devices share a network. |
+| The link code points to an old address | Restart `npm run phone`. The address is set when the site is built. |
+| Codes are not being read | Reduce the data per code, or switch to one code per frame. |
 
-1. Run `npm run build` and put the contents of `dist/` on any static HTTPS host. The host
-   gets the app, never your files.
-2. With internet on, open the Receive page on the iPhone and choose **Share → Add to Home
+## Offline use
+
+A network is needed only to load the Receive page. To remove that requirement:
+
+1. Run `npm run build` and deploy the contents of `dist/` to a static HTTPS host. The host
+   serves the application only and never receives your files.
+2. While online, open the Receive page on the iPhone and choose **Share → Add to Home
    Screen**.
-3. Open it once from the new icon while still online, so it can save itself.
+3. Open the application once from its new icon, still online, so that it can cache itself.
 
-The self-signed certificate from `npm run phone` cannot be used for this. Offline reloading
-has been tested in Chromium, not yet on an iPhone.
+The self-signed certificate used by `npm run phone` is not sufficient for this. Offline
+operation has been verified in Chromium but not yet on iOS.
 
-## Tuning
+## Configuration
 
-| Setting | Where | Default |
+| Setting | Page | Default |
 |---|---|---|
 | Codes per frame | Send | 2 |
 | Data per code | Send | 2900 bytes |
-| Frames per second (per code) | Send | 17 |
+| Frames per second, per code | Send | 17 |
 | Camera | Receive | 720p, 60 fps |
 
-The defaults are the fastest measured so far, not the most forgiving. If the phone reads
-little or nothing, use 2000 bytes, then fewer bytes, then 1 code. Change one setting at a
-time and compare the KB/s on the phone.
+The defaults favour speed. In poor conditions, 2000 bytes per code or fewer is more reliable.
+Adjust one setting at a time and compare the throughput reported on the phone.
 
-The line under the status on the phone shows where codes are being lost:
+The Receive page also reports diagnostic figures:
 
-| Figure | Meaning |
+| Figure | Interpretation |
 |---|---|
-| Camera fps | What the camera really delivers, which may be less than asked |
-| Frames skipped | High: the phone cannot scan fast enough |
-| Codes caught | Low: the camera cannot read them cleanly. Try less data or a lower frame rate |
-| Left / right | A large difference points to glare, angle or focus |
-| Reads per code | Well above 1: there is room for a higher frame rate |
+| Camera fps | The frame rate actually delivered, which may be lower than requested |
+| Frames skipped | A high value indicates that scanning cannot keep up |
+| Codes caught | A low value indicates unclear images: reduce the data per code or frame rate |
+| Left and right | A large difference suggests glare, an angle or a focus problem |
+| Reads per code | A value well above 1 indicates room for a higher frame rate |
 
-A full-screen code, high screen brightness and no reflections all help.
+## Architecture
 
-## How it works
+1. **Packaging.** The file is compressed if beneficial and labelled with its name, type and
+   SHA-256 fingerprint.
+2. **Fountain coding.** The package is divided into blocks, in groups of up to 256. Each group
+   first sends its blocks unchanged, then random XOR combinations of them. The receiver needs
+   only slightly more packets than there are blocks, in any combination.
+3. **Display.** Two QR codes are shown side by side and updated alternately, so that a frame
+   captured during a change still contains one intact code.
+4. **Reception.** Background workers scan camera frames in parallel. The rebuilt file is
+   verified before it is offered for saving.
 
-1. **Package.** The file is compressed with Brotli if that makes it smaller, and tagged with
-   its name, type and SHA-256 fingerprint. Photos, video and archives are usually compressed
-   already, so they travel as they are.
-2. **Fountain code.** The package is cut into blocks, in groups of up to 256. Each group first
-   sends its blocks unchanged, then random XOR mixes of them. The receiver needs only slightly
-   more packets than there are blocks, whichever ones it happens to catch, so a missed code
-   does not mean waiting for it to come round again.
-3. **Display.** Two QR codes are shown side by side and change in turn, so a camera frame
-   caught mid-change still holds one clean code.
-4. **Receive.** Several background workers scan camera frames in parallel. Once the file is
-   rebuilt, its fingerprint is checked before you can save it.
+## Limitations
 
-## Limits
+- Maximum file size is 50 MB. The application is designed for files of about 5 MB.
+- Transfers are not encrypted. Anyone able to record the screen can recover the file.
+- Transfers cannot be resumed after the Receive page is closed.
 
-- 50 MB per file; designed for about 5 MB.
-- No encryption: anyone who films the screen can read the file.
-- No resume: closing the Receive page starts the transfer over.
+## Development
 
-## Develop
-
-    npm run dev        # development server (plain HTTP, so no phone camera)
-    npm test           # core logic, including real QR encode and decode
-    npm run typecheck
-    npm run build      # static site in dist/
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Development server over HTTP, without phone camera access |
+| `npm test` | Core logic tests, including QR encoding and decoding |
+| `npm run typecheck` | Static type checking |
+| `npm run build` | Production build in `dist/` |
 
 | Path | Contents |
 |---|---|
-| `src/core/` | File package, fountain code, packet format, statistics |
+| `src/core/` | File packaging, fountain code, packet format and statistics |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
-| `index.html`, `send.html`, `receive.html` | The three pages |
-| `vite.config.ts` | Build, offline support, phone mode |
+| `index.html`, `send.html`, `receive.html` | Application pages |
+| `vite.config.ts` | Build, offline support and phone mode |
