@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Receive · Bitstream</title>
+  <link rel="stylesheet" href="./src/ui/style.css">
+</head>
+<body>
+  <main>
+    <h1><a href="./">Bitstream</a> · Receive</h1>
+    <label id="cameraChoice">Camera
+      <select id="camera">
+        <option value="1920x1080x60">1080p, 60 fps if possible</option>
+        <option value="1280x720x60" selected>720p, 60 fps</option>
+        <option value="1920x1080x30">1080p, 30 fps</option>
+      </select>
+    </label>
+    <button id="start">Start camera</button>
+    <div id="viewfinder" class="viewfinder" hidden>
+      <video id="video" playsinline muted autoplay></video>
+    </div>
+    <progress id="progress" max="1" value="0" hidden></progress>
+    <p id="status" role="status">Point the camera at the codes on the sending screen.</p>
+    <p id="details" class="hint"></p>
+    <button id="save" hidden>Save file</button>
+    <button id="again" hidden>Receive another</button>
+  </main>
+  <script type="module" src="./src/ui/receive.ts"></script>
+</body>
+</html>

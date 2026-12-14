@@ -1,0 +1,217 @@
+import { $, formatSize, formatTime, keepAwake } from './common';
+import type { ScanReply } from './scan.worker';
+import { Receiver } from '../core/session';
+import type { ReceivedFile } from '../core/container';
+
+const video = $<HTMLVideoElement>('video');
+const status = $('status');
+const progress = $<HTMLProgressElement>('progress');
+const startButton = $<HTMLButtonElement>('start');
+const saveButton = $<HTMLButtonElement>('save');
+const againButton = $<HTMLButtonElement>('again');
+const canvas = document.createElement('canvas');
+const details = $('details');
+const camera = $<HTMLSelectElement>('camera');
+
+/** One scanner per spare core, so frames are read in parallel. */
+const SCANNERS = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+
+let stream: MediaStream | null = null;
+let workers: Worker[] = [];
+let idle: Worker[] = [];
+const receiver = new Receiver();
+let received: ReceivedFile | null = null;
+let startedAt = 0;
+let startedProgress = 0;
+/** Counts since the first packet, for the measurements line. */
+let tally = newTally();
+
+function newTally() {
+  return { since: performance.now(), frames: 0, skipped: 0, scans: 0, codes: [0, 0, 0] };
+}
+
+/** "59 fps camera at 1920×1080 · ..." */
+function measurements(): string {
+  const seconds = (performance.now() - tally.since) / 1000;
+  if (seconds < 1 || !tally.scans) return '';
+  const { stats } = receiver;
+  const percent = (part: number) => `${Math.round(part * 100)}%`;
+  const [none, one, two] = tally.codes;
+  const sides = two ? ` (left ${percent(stats.caughtOn(0))}, right ${percent(stats.caughtOn(1))})` : '';
+  return [
+    `Camera ${Math.round(tally.frames / seconds)} fps at ${canvas.width}×${canvas.height}`,
+    `${Math.round(tally.scans / seconds)} scans/s`,
+    `${percent(tally.skipped / Math.max(1, tally.frames))} of frames skipped`,
+    `codes caught ${percent(stats.caught)}${sides}`,
+    `${stats.readsPerCode.toFixed(1)} reads per code`,
+    `scans with 0/1/2 codes ${percent(none! / tally.scans)}/${percent(one! / tally.scans)}/${percent(two! / tally.scans)}`,
+  ].join(' · ');
+}
+
+const awake = keepAwake(() => stream !== null);
+
+function stop(): void {
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = null;
+  workers.forEach((w) => w.terminate());
+  workers = idle = [];
+  $('viewfinder').hidden = true;
+  $('cameraChoice').hidden = false;
+  awake();
+}
+
+function fail(message: string): void {
+  stop();
+  status.textContent = message;
+  progress.hidden = true;
+  startButton.hidden = false;
+}
+
+async function finish(): Promise<void> {
+  // Before the camera stops: the figures describe the transfer just done.
+  const seconds = (performance.now() - tally.since) / 1000;
+  const summary = `${formatSize(Math.round(receiver.totalLen / seconds))}/s on average over ${formatTime(seconds)} · ${measurements()}`;
+  stop();
+  progress.value = 1;
+  status.textContent = 'Rebuilding the file…';
+  try {
+    received = await receiver.file();
+  } catch (error) {
+    return fail((error as Error).message);
+  }
+  status.textContent = `Received ${received.name} (${formatSize(received.bytes.length)}), fingerprint checked.`;
+  details.textContent = summary;
+  saveButton.hidden = false;
+  againButton.hidden = false;
+}
+
+function onScan(worker: Worker, reply: ScanReply): void {
+  if (!stream) return;
+  idle.push(worker);
+  if ('error' in reply) return fail(reply.error);
+  const now = performance.now();
+  const before = receiver.stats;
+  let found = false;
+  for (const code of reply.codes) found = receiver.accept(code) || found;
+  // A new file or setting on screen: measure it from the start.
+  if (receiver.stats !== before) {
+    tally = newTally();
+    startedAt = 0;
+  }
+  if (!receiver.totalLen) return;
+  tally.scans++;
+  tally.codes[Math.min(2, reply.codes.length)]!++;
+  if (receiver.complete) return void finish();
+
+  progress.hidden = false;
+  progress.value = receiver.progress;
+  if (!startedAt) {
+    startedAt = now;
+    startedProgress = receiver.progress;
+  }
+  const seconds = (now - startedAt) / 1000;
+  const rate = seconds > 1 ? ((receiver.progress - startedProgress) * receiver.totalLen) / seconds : 0;
+  const left = rate > 0 ? ` · ${formatSize(Math.round(rate))}/s · ${formatTime(((1 - receiver.progress) * receiver.totalLen) / rate)} left` : '';
+  status.textContent =
+    `${Math.floor(receiver.progress * 100)}% of ${formatSize(receiver.totalLen)}${left}` +
+    `${found ? '' : ' · looking for a code…'}`;
+  details.textContent = measurements();
+}
+
+/** Hand each new camera frame to a free scanner; skip it if all are busy. */
+function capture(): void {
+  if (!stream) return;
+  const worker = idle.pop();
+  tally.frames++;
+  if (!worker) tally.skipped++;
+  const { videoWidth, videoHeight } = video;
+  if (worker && videoWidth > 0) {
+    const shrink = Math.min(1, 1920 / Math.max(videoWidth, videoHeight));
+    const width = Math.round(videoWidth * shrink);
+    const height = Math.round(videoHeight * shrink);
+    // The phone may be turned at any time, which swaps the two.
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    context.drawImage(video, 0, 0, width, height);
+    const image = context.getImageData(0, 0, width, height);
+    worker.postMessage(image, [image.data.buffer]);
+  } else if (worker) {
+    idle.push(worker);
+  }
+  nextFrame();
+}
+
+function nextFrame(): void {
+  if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(capture);
+  else requestAnimationFrame(capture);
+}
+
+async function start(): Promise<void> {
+  startButton.hidden = true;
+  $('cameraChoice').hidden = true;
+  details.textContent = '';
+  status.textContent = 'Starting camera…';
+  const [width, height, frameRate] = camera.value.split('x').map(Number);
+  try {
+    if (!navigator.mediaDevices) throw new Error('The camera needs a secure (https) address.');
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: 'environment', width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: frameRate } },
+    });
+    video.srcObject = stream;
+    $('viewfinder').hidden = false;
+    await video.play();
+  } catch (error) {
+    const denied = (error as Error).name === 'NotAllowedError';
+    return fail(
+      denied
+        ? 'Camera access was refused. On iPhone: Settings → Apps → Safari → Camera → Ask or Allow, then reload.'
+        : `Could not start the camera: ${(error as Error).message}`,
+    );
+  }
+  workers = Array.from({ length: SCANNERS }, () => {
+    const worker = new Worker(new URL('./scan.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }: MessageEvent<ScanReply>) => onScan(worker, data);
+    worker.onerror = () => fail('The scanner failed to load. Reload the page.');
+    return worker;
+  });
+  idle = [...workers];
+  receiver.reset();
+  tally = newTally();
+  startedAt = 0;
+  status.textContent = 'Point the camera at the codes. Hold the phone sideways if there are two.';
+  awake();
+  nextFrame();
+}
+
+async function save(): Promise<void> {
+  if (!received) return;
+  const file = new File([received.bytes], received.name, { type: received.type || 'application/octet-stream' });
+  // The iOS share sheet offers "Save to Files" and "Save Image"; elsewhere, download.
+  if (navigator.maxTouchPoints > 0 && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') return;
+    }
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+startButton.addEventListener('click', () => void start());
+saveButton.addEventListener('click', () => void save());
+againButton.addEventListener('click', () => {
+  received = null;
+  saveButton.hidden = againButton.hidden = true;
+  progress.hidden = true;
+  progress.value = 0;
+  void start();
+});

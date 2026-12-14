@@ -1,0 +1,163 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { describe, expect, it } from 'vitest';
+import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
+import { Decoder, Encoder } from '../src/core/fountain';
+import { loadBrotli, pack, unpack } from '../src/core/container';
+import { readPacket, writePacket } from '../src/core/packet';
+import { qrModules } from '../src/core/qr';
+import { LinkStats } from '../src/core/stats';
+import { createSender, Receiver } from '../src/core/session';
+
+/** Deterministic pseudo-random numbers, so failures reproduce. */
+function random(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function bytes(n: number, seed = 1): Uint8Array {
+  const r = random(seed);
+  return Uint8Array.from({ length: n }, () => r() * 256);
+}
+
+/** Drops `loss` of the packets; returns packets received per block needed. */
+function transfer(size: number, blockSize: number, loss: number, start = 0): number {
+  const data = bytes(size);
+  const encoder = new Encoder(data, blockSize);
+  const decoder = new Decoder(size, blockSize);
+  const r = random(7);
+  let received = 0;
+  for (let seq = start; !decoder.complete; seq++) {
+    if (seq - start > 100_000) throw new Error('did not converge');
+    if (r() < loss) continue;
+    received++;
+    decoder.add(seq, encoder.packet(seq));
+  }
+  expect(Buffer.from(decoder.result()).equals(Buffer.from(data))).toBe(true);
+  return received / Math.ceil(size / blockSize);
+}
+
+describe('fountain code', () => {
+  it('handles tiny inputs', () => {
+    for (const size of [1, 99, 100, 101, 250]) transfer(size, 100, 0.5);
+  });
+
+  it('needs exactly the blocks when nothing is lost', () => {
+    expect(transfer(100_000, 500, 0)).toBe(1);
+  });
+
+  it('stays under 15% extra with 20% loss', () => {
+    expect(transfer(1_000_000, 900, 0.2)).toBeLessThan(1.15);
+  });
+
+  it('stays under 15% extra for a receiver that joins late', () => {
+    expect(transfer(1_000_000, 900, 0.2, 5000)).toBeLessThan(1.15);
+  });
+
+  it('rebuilds 5 MB', () => {
+    expect(transfer(5_000_000, 900, 0.2)).toBeLessThan(1.15);
+  }, 60_000);
+
+  it('ignores duplicates', () => {
+    const decoder = new Decoder(1000, 100);
+    const packet = new Encoder(bytes(1000), 100).packet(0);
+    expect(decoder.add(0, packet)).toBe(true);
+    expect(decoder.add(0, packet)).toBe(false);
+    expect(decoder.progress).toBeCloseTo(0.1);
+  });
+});
+
+describe('packet', () => {
+  const packet = { session: 0xdeadbeef, totalLen: 1000, blockSize: 100, seq: 42, payload: bytes(100) };
+
+  it('round trips', () => {
+    expect(readPacket(writePacket(packet))).toEqual(packet);
+  });
+
+  it('rejects foreign and truncated codes', () => {
+    expect(readPacket(new TextEncoder().encode('https://example.com/a/long/address'))).toBeNull();
+    expect(readPacket(writePacket(packet).subarray(0, 60))).toBeNull();
+    expect(readPacket(writePacket({ ...packet, totalLen: 0xffffffff }))).toBeNull();
+  });
+});
+
+// In the browser the module fetches its own .wasm; here it is handed over.
+await loadBrotli(readFileSync(createRequire(import.meta.url).resolve('brotli-wasm').replace('index.node.js', 'pkg.web/brotli_wasm_bg.wasm')));
+
+describe('link measurements', () => {
+  it('works out what was missed from the packet numbers', () => {
+    const stats = new LinkStats();
+    // Numbers 10 to 19 were shown: all five even ones read, one odd one, one repeat.
+    for (const seq of [10, 12, 14, 16, 18, 19, 19]) stats.add(seq);
+    expect(stats.caught).toBeCloseTo(0.6);
+    expect(stats.caughtOn(0)).toBe(1);
+    expect(stats.caughtOn(1)).toBeCloseTo(0.2);
+    expect(stats.readsPerCode).toBeCloseTo(7 / 6);
+  });
+});
+
+describe('file package', () => {
+  it('compresses text and restores it', async () => {
+    const text = new TextEncoder().encode('hello '.repeat(1000));
+    const data = await pack('a/b.txt', 'text/plain', text);
+    expect(data.length).toBeLessThan(500);
+    const file = await unpack(data);
+    expect(file.name).toBe('a_b.txt');
+    expect(file.bytes).toEqual(text);
+  });
+
+  it('leaves incompressible and empty files as they are', async () => {
+    for (const original of [bytes(20_000), new Uint8Array(0)]) {
+      const data = await pack('x.bin', '', original);
+      expect(data.length).toBeLessThan(original.length + 200);
+      expect((await unpack(data)).bytes).toEqual(original);
+    }
+  });
+
+  it('refuses a damaged file', async () => {
+    const data = await pack('x.bin', '', bytes(500));
+    data[data.length - 1]! ^= 1;
+    await expect(unpack(data)).rejects.toThrow('Fingerprint');
+  });
+});
+
+describe('through real QR codes', () => {
+  const require = createRequire(import.meta.url);
+  const wasm = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
+  prepareZXingModule({ overrides: { wasmBinary: wasm.buffer as ArrayBuffer } });
+
+  async function scan(packet: Uint8Array): Promise<Uint8Array> {
+    const { size, dark } = qrModules(packet);
+    const scale = 4;
+    const width = (size + 8) * scale;
+    const data = new Uint8ClampedArray(width * width * 4).fill(255);
+    for (let y = 0; y < size * scale; y++) {
+      for (let x = 0; x < size * scale; x++) {
+        if (!dark(Math.floor(y / scale), Math.floor(x / scale))) continue;
+        const at = ((y + 4 * scale) * width + x + 4 * scale) * 4;
+        data.fill(0, at, at + 3);
+      }
+    }
+    const results = await readBarcodes({ data, width, height: width } as ImageData, { formats: ['QRCode'] });
+    expect(results).toHaveLength(1);
+    return results[0]!.bytes;
+  }
+
+  it.each([200, 900, 1500, 2900])('transfers a file with %i-byte blocks', async (blockSize) => {
+    const original = bytes(6000, 3);
+    const sender = await createSender('photo.jpg', 'image/jpeg', original, blockSize);
+    const receiver = new Receiver();
+    for (let seq = 0; !receiver.complete; seq++) {
+      if (seq % 4 === 1) continue; // lost frame
+      expect(receiver.accept(await scan(sender.packet(seq)))).toBe(true);
+    }
+    const file = await receiver.file();
+    expect(file.name).toBe('photo.jpg');
+    expect(file.bytes).toEqual(original);
+  }, 60_000);
+});
