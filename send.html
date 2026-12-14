@@ -4,31 +4,53 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef2ff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1530">
   <title>Send · Bitstream</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='7' fill='none' stroke='%232f5bff' stroke-width='5'/%3E%3Crect x='11' y='11' width='10' height='10' rx='2.5' fill='%23ffb81f'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/ui/style.css">
 </head>
 <body>
-  <main class="wide">
-    <h1><a href="./">Bitstream</a> · Send</h1>
-    <label id="drop" class="drop">
-      <input id="file" type="file">
-      <span>Drop a file here, or click to choose one</span>
-    </label>
-    <div class="note-input">
-      <textarea id="text" rows="2" placeholder="Or paste text or a link here" aria-label="Text to send"></textarea>
-      <button id="sendText">Send text</button>
-    </div>
-    <p id="info" role="status"></p>
-    <p id="linkHint">To open Receive on your iPhone, scan this code with its Camera app: <a id="link"></a></p>
-    <div class="toolbar">
-      <button id="toggle" class="primary" hidden>Start sending</button>
-      <button id="pause" hidden>Pause</button>
-      <button id="full">Full screen</button>
-    </div>
-    <div id="stage" class="stage">
-      <canvas id="canvas"></canvas>
-    </div>
-    <details>
+  <main class="send-page">
+    <header class="top">
+      <a class="brand" href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="7" fill="none" stroke="var(--blue)" stroke-width="5"/><rect x="11" y="11" width="10" height="10" rx="2.5" fill="var(--sun)"/></svg>Bitstream</a>
+    </header>
+
+    <section class="card phone-card">
+      <div class="card-title">
+        <h2>1. Open this on your iPhone</h2>
+        <p id="linkHint">Point the Camera app at the code, then tap the link. <a id="link"></a></p>
+      </div>
+      <div id="stage" class="stage">
+        <canvas id="canvas"></canvas>
+      </div>
+    </section>
+
+    <section class="card choose-card">
+      <h2>2. Choose what to send</h2>
+      <label id="drop" class="drop">
+        <input id="file" type="file" class="visually-hidden">
+        <strong>Drop a file anywhere</strong>
+        <span>or click to browse</span>
+      </label>
+      <div class="note-input">
+        <textarea id="text" rows="3" placeholder="Or type or paste text or a link" aria-label="Text to send"></textarea>
+        <button id="sendText">Send text</button>
+      </div>
+    </section>
+
+    <section class="card go-card">
+      <h2 class="step3">3. Send it</h2>
+      <p id="info" role="status">Choose a file or some text first.</p>
+      <p id="holdHint" class="hint"></p>
+      <div class="toolbar">
+        <button id="toggle" class="primary big" hidden>Start sending</button>
+        <button id="pause" hidden>Pause</button>
+        <button id="full" hidden>Full screen</button>
+      </div>
+    </section>
+
+    <details class="settings">
       <summary>Settings</summary>
       <label class="check"><input id="auto" type="checkbox" checked> Choose from the file size</label>
       <div id="manual" class="controls">
@@ -55,7 +77,6 @@
       </div>
       <p class="hint">If the phone reads little or nothing, turn off the automatic choice and lower the data per code. Changing it restarts the transfer on the phone.</p>
     </details>
-    <p id="holdHint" class="hint"></p>
   </main>
   <script type="module" src="./src/ui/send.ts"></script>
 </body>

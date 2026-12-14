@@ -12,7 +12,6 @@ const block = $<HTMLSelectElement>('block');
 const fps = $<HTMLInputElement>('fps');
 const pause = $<HTMLButtonElement>('pause');
 const count = $<HTMLSelectElement>('count');
-const drop = $('drop');
 const toggle = $<HTMLButtonElement>('toggle');
 const linkHint = $('linkHint');
 const text = $<HTMLTextAreaElement>('text');
@@ -134,26 +133,28 @@ async function load(): Promise<void> {
 
 function describe(): void {
   if (!file || !sender) return;
-  const what = file.type === NOTE_TYPE ? 'Text' : file.name;
+  const what = file.type === NOTE_TYPE ? 'Your text' : file.name;
   // Allow for about one code in four being missed.
   const { count: codes, fps: rate } = current();
   const seconds = (sender.blocks * 1.35) / (rate * codes);
   info.textContent =
-    `${what}: ${formatSize(file.size)}, ${formatSize(sender.packedLength)} to send. ` +
-    (still() ? 'It fits in one code: just point the phone at it.' : `Roughly ${formatTime(seconds)} if the phone keeps up.`);
+    `${what} is ready (${formatSize(file.size)}). ` +
+    (still() ? 'It fits in a single code.' : `It should take about ${formatTime(seconds)}.`);
   $('holdHint').textContent = still()
-    ? ''
+    ? 'On your iPhone, tap Start camera and point it at the code.'
     : codes === 2
-      ? 'Hold the phone sideways. The codes flicker quickly.'
-      : 'The code changes quickly.';
+      ? 'On your iPhone, tap Start camera and hold it sideways. The codes flicker quickly.'
+      : 'On your iPhone, tap Start camera. The code changes quickly.';
 }
 
 function show(transfer: boolean): void {
   sending = transfer;
-  linkHint.hidden = transfer;
-  toggle.textContent = transfer ? 'Show phone link' : 'Start sending';
+  // The layout changes with this, so it comes before drawing to the new size.
+  document.body.classList.toggle('sending', transfer);
+  toggle.textContent = transfer ? 'Stop sending' : 'Start sending';
+  toggle.classList.toggle('primary', !transfer);
   stage.hidden = !transfer && !link;
-  pause.hidden = !transfer;
+  pause.hidden = $('full').hidden = !transfer;
   repaint();
   awake();
 }
@@ -247,15 +248,20 @@ document.addEventListener('paste', (e) => {
   }
 });
 $<HTMLInputElement>('file').addEventListener('change', (e) => choose((e.target as HTMLInputElement).files?.[0]));
-drop.addEventListener('dragover', (e) => {
+// A file can be dropped anywhere on the page, also while another is being sent.
+document.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
-  drop.classList.add('over');
+  document.body.classList.add('dragging');
 });
-drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', (e) => {
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dragging');
+});
+document.addEventListener('drop', (e) => {
+  document.body.classList.remove('dragging');
+  if (!e.dataTransfer?.files.length) return;
   e.preventDefault();
-  drop.classList.remove('over');
-  choose(e.dataTransfer?.files[0]);
+  choose(e.dataTransfer.files[0]);
 });
 block.addEventListener('change', () => void load());
 count.addEventListener('change', () => {
@@ -273,6 +279,10 @@ pause.addEventListener('click', () => {
 });
 $('full').addEventListener('click', () => void stage.requestFullscreen());
 toggle.addEventListener('click', () => show(!sending));
+// The buttons are out of sight in full screen: a click or Esc brings them back.
+stage.addEventListener('click', () => {
+  if (document.fullscreenElement) void document.exitFullscreen();
+});
 window.addEventListener('resize', repaint);
 document.addEventListener('fullscreenchange', repaint);
 auto.addEventListener('change', () => {

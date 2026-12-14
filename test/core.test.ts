@@ -5,7 +5,7 @@ import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { Decoder, Encoder } from '../src/core/fountain';
 import { loadBrotli, pack, unpack } from '../src/core/container';
 import { readPacket, writePacket } from '../src/core/packet';
-import { qrModules } from '../src/core/qr';
+import { eccFor, qrModules, type EccLevel } from '../src/core/qr';
 import { noteLink } from '../src/core/note';
 import { autoSettings } from '../src/core/settings';
 import { LinkStats } from '../src/core/stats';
@@ -181,6 +181,36 @@ describe('through real QR codes', () => {
     expect(results).toHaveLength(1);
     return results[0]!.bytes;
   }
+
+  /** Decodes a code with a white square over `share` of its area, away from the corners. */
+  async function scanDamaged(packet: Uint8Array, level: EccLevel, share: number) {
+    const { size, dark } = qrModules(packet, level);
+    const hole = Math.round(size * Math.sqrt(share));
+    const from = Math.floor((size - hole) / 2);
+    const scale = 4;
+    const width = (size + 8) * scale;
+    const data = new Uint8ClampedArray(width * width * 4).fill(255);
+    for (let y = 0; y < size * scale; y++) {
+      for (let x = 0; x < size * scale; x++) {
+        const row = Math.floor(y / scale), col = Math.floor(x / scale);
+        const covered = row >= from && row < from + hole && col >= from && col < from + hole;
+        if (covered || !dark(row, col)) continue;
+        const at = ((y + 4 * scale) * width + x + 4 * scale) * 4;
+        data.fill(0, at, at + 3);
+      }
+    }
+    const results = await readBarcodes({ data, width, height: width } as ImageData, { formats: ['QRCode'] });
+    return results[0]?.bytes;
+  }
+
+  it('survives a covered patch at the stronger levels', async () => {
+    expect([eccFor(500), eccFor(1500), eccFor(2900)]).toEqual(['Q', 'M', 'L']);
+    for (const [length, level, share] of [[617, 'Q', 0.15], [1500, 'M', 0.08]] as const) {
+      const packet = bytes(length, 5);
+      expect(await scanDamaged(packet, level, share)).toEqual(packet);
+      expect(await scanDamaged(packet, 'L', share)).toBeUndefined();
+    }
+  });
 
   it.each([200, 900, 1500, 2900])('transfers a file with %i-byte blocks', async (blockSize) => {
     const original = bytes(6000, 3);

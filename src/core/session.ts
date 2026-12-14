@@ -57,6 +57,11 @@ export class Receiver {
     return this.decoder?.totalLen ?? 0;
   }
 
+  /** After a pause: keep the blocks, but do not count the gap as missed codes. */
+  resume(): void {
+    this.stats = new LinkStats();
+  }
+
   file(): Promise<ReceivedFile> {
     return unpack(this.decoder!.result());
   }

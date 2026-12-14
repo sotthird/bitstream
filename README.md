@@ -39,7 +39,8 @@ Receive page on a phone and point it at the animation to receive it.
 
 ## Performance
 
-Measured on an iPhone using Safari, with two codes of 2900 bytes and the camera set to 720p:
+Measured on an iPhone using Safari, with two codes of 2900 bytes and the camera set to 720p (the default is now 1080p, which is
+easier to aim; its speed has not been measured):
 
 | File size | Approximate transfer time |
 |---|---|
@@ -116,12 +117,12 @@ remember their settings in the browser.
 | Codes per frame | Send | 2 |
 | Data per code | Send | 2900 bytes |
 | Frames per second, per code | Send | 17 |
-| Camera | Receive | 720p, 60 fps |
+| Camera | Receive | 1080p |
 
 The defaults favour speed. In poor conditions, 2000 bytes per code or fewer is more reliable.
 Adjust one setting at a time and compare the throughput reported on the phone.
 
-The Receive page also reports diagnostic figures:
+The Receive page also reports diagnostic figures under **Technical details**:
 
 | Figure | Interpretation |
 |---|---|
@@ -140,14 +141,18 @@ The Receive page also reports diagnostic figures:
    only slightly more packets than there are blocks, in any combination.
 3. **Display.** Two QR codes are shown side by side and updated alternately, so that a frame
    captured during a change still contains one intact code.
-4. **Reception.** Background workers scan camera frames in parallel. The rebuilt file is
-   verified before it is offered for saving.
+4. **Reception.** Background workers scan camera frames in parallel, and take a second,
+   slower look at frames where nothing was read. The rebuilt file is verified before it is
+   offered for saving.
+5. **Error correction.** Codes carrying up to 1500 bytes use stronger QR error correction,
+   which repairs glare and small covered patches. A code cut off at the edge of the picture
+   cannot be repaired; a later code replaces it.
 
 ## Limitations
 
 - Maximum file size is 50 MB. The application is designed for files of about 5 MB.
 - Transfers are not encrypted. Anyone able to record the screen can recover the file.
-- Transfers cannot be resumed after the Receive page is closed.
+- If the camera stops, progress is kept until the Receive page is closed or reloaded.
 
 ## Development
 
