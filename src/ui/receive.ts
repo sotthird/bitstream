@@ -1,4 +1,5 @@
-import { $, formatSize, formatTime, keepAwake } from './common';
+import { $, formatSize, formatTime, keepAwake, remember } from './common';
+import { NOTE_TYPE, noteLink } from '../core/note';
 import type { ScanReply } from './scan.worker';
 import { Receiver } from '../core/session';
 import type { ReceivedFile } from '../core/container';
@@ -12,6 +13,12 @@ const againButton = $<HTMLButtonElement>('again');
 const canvas = document.createElement('canvas');
 const details = $('details');
 const camera = $<HTMLSelectElement>('camera');
+const note = $('note');
+const noteText = $('noteText');
+const copyButton = $<HTMLButtonElement>('copy');
+const prompt = $<HTMLDialogElement>('prompt');
+const openLink = $<HTMLAnchorElement>('open');
+remember(camera, 'camera');
 
 /** One scanner per spare core, so frames are read in parallel. */
 const SCANNERS = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
@@ -67,10 +74,26 @@ function fail(message: string): void {
   startButton.hidden = false;
 }
 
+function showNote({ bytes }: ReceivedFile): void {
+  const text = new TextDecoder().decode(bytes);
+  noteText.textContent = text;
+  copyButton.textContent = 'Copy';
+  const address = noteLink(text);
+  openLink.hidden = !address;
+  if (address) openLink.href = address;
+  note.hidden = false;
+  status.textContent = 'Received text, fingerprint checked.';
+  $('promptText').textContent = text;
+  $('promptCopy').textContent = 'Copy to clipboard';
+  prompt.showModal();
+}
+
 async function finish(): Promise<void> {
   // Before the camera stops: the figures describe the transfer just done.
   const seconds = (performance.now() - tally.since) / 1000;
-  const summary = `${formatSize(Math.round(receiver.totalLen / seconds))}/s on average over ${formatTime(seconds)} · ${measurements()}`;
+  // Too short to measure: a note or a tiny file arrives in a single scan.
+  const summary =
+    seconds < 1 ? '' : `${formatSize(Math.round(receiver.totalLen / seconds))}/s on average over ${formatTime(seconds)} · ${measurements()}`;
   stop();
   progress.value = 1;
   status.textContent = 'Rebuilding the file…';
@@ -79,9 +102,12 @@ async function finish(): Promise<void> {
   } catch (error) {
     return fail((error as Error).message);
   }
-  status.textContent = `Received ${received.name} (${formatSize(received.bytes.length)}), fingerprint checked.`;
   details.textContent = summary;
-  saveButton.hidden = false;
+  if (received.type === NOTE_TYPE) showNote(received);
+  else {
+    status.textContent = `Received ${received.name} (${formatSize(received.bytes.length)}), fingerprint checked.`;
+    saveButton.hidden = false;
+  }
   againButton.hidden = false;
 }
 
@@ -208,9 +234,30 @@ async function save(): Promise<void> {
 
 startButton.addEventListener('click', () => void start());
 saveButton.addEventListener('click', () => void save());
+/** iOS only lets a page write the clipboard in answer to a tap. */
+async function copyNote(): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(noteText.textContent ?? '');
+    copyButton.textContent = 'Copied';
+    return true;
+  } catch {
+    copyButton.textContent = 'Select the text to copy it';
+    return false;
+  }
+}
+copyButton.addEventListener('click', () => void copyNote());
+$('promptCopy').addEventListener('click', () => {
+  // Stay open on failure: the text is right there to select.
+  void copyNote().then((copied) => {
+    if (copied) prompt.close();
+    else $('promptCopy').textContent = 'Could not copy: select the text';
+  });
+});
 againButton.addEventListener('click', () => {
   received = null;
   saveButton.hidden = againButton.hidden = true;
+  note.hidden = true;
+  noteText.textContent = '';
   progress.hidden = true;
   progress.value = 0;
   void start();

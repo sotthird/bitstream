@@ -1,7 +1,9 @@
+import { NOTE_TYPE } from '../core/note';
 import { MAX_TOTAL_LEN } from '../core/packet';
 import type { Matrix } from './encode.worker';
 import { createSender } from '../core/session';
-import { $, formatSize, formatTime, keepAwake } from './common';
+import { autoSettings, type Settings } from '../core/settings';
+import { $, formatSize, formatTime, keepAwake, remember } from './common';
 
 const canvas = $<HTMLCanvasElement>('canvas');
 const stage = $('stage');
@@ -13,6 +15,13 @@ const count = $<HTMLSelectElement>('count');
 const drop = $('drop');
 const toggle = $<HTMLButtonElement>('toggle');
 const linkHint = $('linkHint');
+const text = $<HTMLTextAreaElement>('text');
+const auto = $<HTMLInputElement>('auto');
+remember(auto, 'auto');
+remember(count, 'count');
+remember(block, 'block');
+remember(fps, 'fps');
+$('fpsValue').textContent = fps.value;
 declare const __LAN_ADDRESS__: string;
 
 /** The Receive page, at an address the phone can reach. */
@@ -36,6 +45,25 @@ let sending = false;
 /** When the next code is due to change. */
 let due = 0;
 let generation = 0;
+/** The automatic choice for the current file. */
+let chosenSettings: Settings | null = null;
+
+/** Codes per frame and frame rate in use: automatic, or as set by hand. */
+function current(): { count: number; fps: number } {
+  if (auto.checked && chosenSettings) return chosenSettings;
+  return { count: Number(count.value), fps: Number(fps.value) };
+}
+
+/** One code that holds the whole file can simply stay on screen. */
+function still(): boolean {
+  return sender !== null && sender.blocks === 1 && current().count === 1;
+}
+
+/** Redraws after the screen changed under a code that may not change again by itself. */
+function repaint(): void {
+  if (sending && shown.length) paint(shown);
+  else drawLink();
+}
 
 /** Codes being drawn or waiting to be shown, oldest first. */
 let queue: { id: number; matrix?: Matrix }[] = [];
@@ -72,7 +100,7 @@ function restart(): void {
 
 /** Keep two frames' worth of codes ready. */
 function refill(): void {
-  while (sender && queue.length < Number(count.value) * 3) queue.push({ id: encode(sender.packet(seq++)) });
+  while (sender && queue.length < current().count * 3) queue.push({ id: encode(sender.packet(seq++)) });
 }
 
 const awake = keepAwake(() => sending && sender !== null && !paused);
@@ -86,31 +114,38 @@ async function load(): Promise<void> {
   try {
     if (file.size > MAX_TOTAL_LEN) throw new Error(`Files over ${formatSize(MAX_TOTAL_LEN)} are not supported`);
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const next = await createSender(file.name, file.type, bytes, Number(block.value));
+    const size = auto.checked ? (length: number) => autoSettings(length).block : Number(block.value);
+    const next = await createSender(file.name, file.type, bytes, size);
     if (next.packedLength > MAX_TOTAL_LEN) throw new Error('File is too large');
     if (mine !== generation) return; // a newer choice won
     sender = next;
+    chosenSettings = autoSettings(next.packedLength);
     seq = 0;
     restart();
     toggle.hidden = false;
-    $('controls').hidden = false;
     describe();
     awake();
   } catch (error) {
     info.textContent = (error as Error).message;
     toggle.hidden = true;
-    $('controls').hidden = true;
     show(false);
   }
 }
 
 function describe(): void {
   if (!file || !sender) return;
+  const what = file.type === NOTE_TYPE ? 'Text' : file.name;
   // Allow for about one code in four being missed.
-  const seconds = (sender.blocks * 1.35) / (Number(fps.value) * Number(count.value));
+  const { count: codes, fps: rate } = current();
+  const seconds = (sender.blocks * 1.35) / (rate * codes);
   info.textContent =
-    `${file.name}: ${formatSize(file.size)}, ${formatSize(sender.packedLength)} to send. ` +
-    `Roughly ${formatTime(seconds)} if the phone keeps up.`;
+    `${what}: ${formatSize(file.size)}, ${formatSize(sender.packedLength)} to send. ` +
+    (still() ? 'It fits in one code: just point the phone at it.' : `Roughly ${formatTime(seconds)} if the phone keeps up.`);
+  $('holdHint').textContent = still()
+    ? ''
+    : codes === 2
+      ? 'Hold the phone sideways. The codes flicker quickly.'
+      : 'The code changes quickly.';
 }
 
 function show(transfer: boolean): void {
@@ -118,7 +153,8 @@ function show(transfer: boolean): void {
   linkHint.hidden = transfer;
   toggle.textContent = transfer ? 'Show phone link' : 'Start sending';
   stage.hidden = !transfer && !link;
-  if (!transfer) drawLink();
+  pause.hidden = !transfer;
+  repaint();
   awake();
 }
 
@@ -162,11 +198,11 @@ function paint(codes: Matrix[]): void {
 }
 
 function tick(now: number): void {
-  const codes = Number(count.value);
+  const { count: codes, fps: rate } = current();
   // Each code changes fps times a second; with two they take turns, half an interval apart.
-  const interval = 1000 / (Number(fps.value) * codes);
+  const interval = 1000 / (rate * codes);
   // Half a display frame of slack, so the rate does not round down.
-  if (sending && !paused && sender && now >= due - 8) {
+  if (sending && !paused && sender && now >= due - 8 && !(still() && shown.length)) {
     // A full screen at first, then one code at a time.
     const needed = shown.length < codes ? codes : 1;
     const next = queue.slice(0, needed);
@@ -192,6 +228,24 @@ function choose(chosen: File | undefined): void {
   void load();
 }
 
+function sendText(): void {
+  if (text.value) choose(new File([text.value], 'note.txt', { type: NOTE_TYPE }));
+}
+$('sendText').addEventListener('click', sendText);
+text.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendText();
+});
+// Pasting anywhere else on the page sends what is on the clipboard.
+document.addEventListener('paste', (e) => {
+  if (e.target === text) return;
+  const pasted = e.clipboardData?.files[0];
+  if (pasted) return choose(pasted);
+  const words = e.clipboardData?.getData('text/plain');
+  if (words) {
+    text.value = words;
+    sendText();
+  }
+});
 $<HTMLInputElement>('file').addEventListener('change', (e) => choose((e.target as HTMLInputElement).files?.[0]));
 drop.addEventListener('dragover', (e) => {
   e.preventDefault();
@@ -219,8 +273,13 @@ pause.addEventListener('click', () => {
 });
 $('full').addEventListener('click', () => void stage.requestFullscreen());
 toggle.addEventListener('click', () => show(!sending));
-window.addEventListener('resize', drawLink);
-document.addEventListener('fullscreenchange', drawLink);
+window.addEventListener('resize', repaint);
+document.addEventListener('fullscreenchange', repaint);
+auto.addEventListener('change', () => {
+  $('manual').hidden = auto.checked;
+  void load();
+});
+$('manual').hidden = auto.checked;
 
 if (link) {
   $<HTMLAnchorElement>('link').href = $('link').textContent = link.href;

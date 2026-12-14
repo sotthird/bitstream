@@ -24,6 +24,21 @@
     <progress id="progress" max="1" value="0" hidden></progress>
     <p id="status" role="status">Point the camera at the codes on the sending screen.</p>
     <p id="details" class="hint"></p>
+    <div id="note" class="note" hidden>
+      <pre id="noteText"></pre>
+      <div class="toolbar">
+        <button id="copy" class="primary">Copy</button>
+        <a id="open" class="button" target="_blank" rel="noopener noreferrer">Open link</a>
+      </div>
+    </div>
+    <dialog id="prompt" aria-labelledby="promptTitle">
+      <h2 id="promptTitle">Text received</h2>
+      <pre id="promptText"></pre>
+      <form method="dialog" class="toolbar">
+        <button id="promptCopy" type="button" class="primary">Copy to clipboard</button>
+        <button>Close</button>
+      </form>
+    </dialog>
     <button id="save" hidden>Save file</button>
     <button id="again" hidden>Receive another</button>
   </main>

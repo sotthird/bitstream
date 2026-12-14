@@ -4,8 +4,15 @@ import { readPacket, writePacket } from './packet';
 import { LinkStats } from './stats';
 
 /** Sender side: a file becomes an endless numbered stream of packets. */
-export async function createSender(name: string, type: string, bytes: Uint8Array, blockSize: number) {
+export async function createSender(
+  name: string,
+  type: string,
+  bytes: Uint8Array,
+  /** Fixed, or chosen from the length of the package once it is known. */
+  size: number | ((packedLength: number) => number),
+) {
   const data = await pack(name, type, bytes);
+  const blockSize = typeof size === 'number' ? size : size(data.length);
   const session = parseInt((await sha256(data)).slice(0, 8), 16);
   const encoder = new Encoder(data, blockSize);
   return {

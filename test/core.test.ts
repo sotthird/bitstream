@@ -6,6 +6,8 @@ import { Decoder, Encoder } from '../src/core/fountain';
 import { loadBrotli, pack, unpack } from '../src/core/container';
 import { readPacket, writePacket } from '../src/core/packet';
 import { qrModules } from '../src/core/qr';
+import { noteLink } from '../src/core/note';
+import { autoSettings } from '../src/core/settings';
 import { LinkStats } from '../src/core/stats';
 import { createSender, Receiver } from '../src/core/session';
 
@@ -79,6 +81,11 @@ describe('packet', () => {
     expect(readPacket(writePacket(packet))).toEqual(packet);
   });
 
+  it('leaves no long runs of equal bytes in an empty payload', () => {
+    const sent = writePacket({ ...packet, payload: new Uint8Array(100) }).subarray(17);
+    expect(new Set(sent).size).toBeGreaterThan(50);
+  });
+
   it('rejects foreign and truncated codes', () => {
     expect(readPacket(new TextEncoder().encode('https://example.com/a/long/address'))).toBeNull();
     expect(readPacket(writePacket(packet).subarray(0, 60))).toBeNull();
@@ -98,6 +105,33 @@ describe('link measurements', () => {
     expect(stats.caughtOn(0)).toBe(1);
     expect(stats.caughtOn(1)).toBeCloseTo(0.2);
     expect(stats.readsPerCode).toBeCloseTo(7 / 6);
+  });
+});
+
+describe('pasted notes', () => {
+  it('offers to open web addresses only', () => {
+    expect(noteLink(' https://example.com/a?b=1 \n')).toBe('https://example.com/a?b=1');
+    for (const text of ['javascript:alert(1)', 'data:text/html,hi', 'see https://example.com', 'hello', '']) {
+      expect(noteLink(text)).toBeNull();
+    }
+  });
+});
+
+describe('automatic settings', () => {
+  it('uses one still code for a tiny package and gets denser with size', () => {
+    expect(autoSettings(10)).toMatchObject({ count: 1, block: 64 });
+    expect(autoSettings(187)).toMatchObject({ count: 1, block: 187 });
+    expect(autoSettings(1_000)).toMatchObject({ count: 1, block: 500 });
+    expect(autoSettings(100_000)).toMatchObject({ count: 1, block: 1493 });
+    expect(autoSettings(1_000_000)).toEqual({ count: 2, block: 2899, fps: 17 });
+  });
+
+  it('delivers a tiny file in a single code', async () => {
+    const sender = await createSender('a.txt', 'text/plain', new TextEncoder().encode('hi'), (n) => autoSettings(n).block);
+    expect(sender.blocks).toBe(1);
+    const receiver = new Receiver();
+    receiver.accept(sender.packet(0));
+    expect(receiver.complete).toBe(true);
   });
 });
 

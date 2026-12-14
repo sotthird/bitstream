@@ -1,20 +1,32 @@
 :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
 body { margin: 0; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
 main { max-width: 30rem; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 0; }
-main.wide { max-width: 60rem; }
+main.wide { max-width: 90rem; }
 h1 { font-size: 1.4rem; margin: 0; }
 h1 a { color: inherit; }
 p { margin: 0; }
 [hidden] { display: none !important; }
 button, .button, select { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #8886; }
 button, .button { cursor: pointer; text-align: center; text-decoration: none; color: inherit; background: #8882; }
-.drop { border: 2px dashed #888a; border-radius: 12px; padding: 24px; text-align: center; cursor: pointer; }
+.drop { border: 2px dashed #888a; border-radius: 12px; padding: 16px; text-align: center; cursor: pointer; }
 .drop.over { background: #48f3; }
 .drop input { display: block; margin: 0 auto 8px; }
-.stage { display: flex; align-items: center; justify-content: center; height: min(65vh, 92vw); background: #fff; }
+.stage { display: flex; align-items: center; justify-content: center; height: min(75vh, 92vw); background: #fff; }
 .stage:fullscreen { height: 100%; }
 canvas { image-rendering: pixelated; }
-.controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; }
+.controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; padding: 12px 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+summary { cursor: pointer; }
+.check { display: block; padding-top: 12px; }
+.note-input { display: flex; gap: 8px; align-items: stretch; }
+textarea { flex: 1; font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #8886; resize: vertical; }
+dialog { width: min(26rem, 85vw); border: 1px solid #8886; border-radius: 12px; padding: 16px; }
+dialog::backdrop { background: #0008; }
+dialog h2 { margin: 0 0 8px; font-size: 1.1rem; }
+dialog pre { max-height: 30vh; margin-bottom: 12px; }
+.note { display: flex; flex-direction: column; gap: 8px; }
+pre { margin: 0; padding: 12px; max-height: 40vh; overflow: auto; background: #8882; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .controls label { display: flex; flex-direction: column; }
 .viewfinder { border-radius: 12px; overflow: hidden; background: #000; }
 /* The whole frame is scanned, so show all of it. */

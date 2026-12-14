@@ -29,6 +29,8 @@ Receive page on a phone and point it at the animation to receive it.
 ## Features
 
 - **Any file type**, transferred byte for byte.
+- **Text and links.** Paste into the Send page; the phone shows the text, with buttons to copy
+  it or open the link.
 - **Tolerant of missed frames.** A fountain code allows codes to be received in any order.
 - **Integrity checked.** Each file is verified against its SHA-256 fingerprint before it can
   be saved.
@@ -68,8 +70,10 @@ access.
 2. Scan the displayed QR code with the iPhone's Camera app to open the Receive page. Both
    devices must be on the same Wi-Fi network for this step.
 3. On the phone, tap **Start camera** and hold the device in landscape orientation.
-4. On the computer, choose a file and select **Start sending**.
-5. When the transfer completes, tap **Save file** on the phone.
+4. On the computer, choose a file, or paste text and select **Send text**. Then select
+   **Start sending**.
+5. When the transfer completes, tap **Save file** on the phone. For text, the
+   phone shows it and offers **Copy to clipboard**.
 
 ### Troubleshooting
 
@@ -95,7 +99,19 @@ operation has been verified in Chromium but not yet on iOS.
 
 ## Configuration
 
-| Setting | Page | Default |
+By default the Send page chooses its settings from the size of the file after compression:
+
+| Size to send | Codes | Data per code | Frames per second |
+|---|---|---|---|
+| Up to 900 B | 1, not changing | The whole file | None |
+| Up to 20 KB | 1 | Up to 600 bytes | 6 |
+| Up to 150 KB | 1 | Up to 1500 bytes | 10 |
+| Larger | 2 | Up to 2900 bytes | 17 |
+
+To set them by hand, open **Settings** and turn off **Choose from the file size**. Both pages
+remember their settings in the browser.
+
+| Setting | Page | Default when set by hand |
 |---|---|---|
 | Codes per frame | Send | 2 |
 | Data per code | Send | 2900 bytes |
