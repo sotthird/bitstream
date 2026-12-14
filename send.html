@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Send · Bitstream</title>
+  <link rel="stylesheet" href="./src/ui/style.css">
+</head>
+<body>
+  <main class="wide">
+    <h1><a href="./">Bitstream</a> · Send</h1>
+    <label id="drop" class="drop">
+      <input id="file" type="file">
+      <span>Drop a file here, or click to choose one</span>
+    </label>
+    <p id="info" role="status"></p>
+    <p id="linkHint">To open Receive on your iPhone, scan this code with its Camera app: <a id="link"></a></p>
+    <button id="toggle" hidden>Start sending</button>
+    <div id="stage" class="stage">
+      <canvas id="canvas"></canvas>
+    </div>
+    <div id="controls" class="controls" hidden>
+      <label>Codes per frame
+        <select id="count">
+          <option value="1">1 (phone upright)</option>
+          <option value="2" selected>2 (phone sideways)</option>
+        </select>
+      </label>
+      <label>Data per code
+        <select id="block">
+          <option value="300">300 bytes (easiest to scan)</option>
+          <option value="600">600 bytes</option>
+          <option value="900">900 bytes</option>
+          <option value="1200">1200 bytes</option>
+          <option value="1500">1500 bytes</option>
+          <option value="2000">2000 bytes</option>
+          <option value="2900" selected>2900 bytes (densest)</option>
+        </select>
+      </label>
+      <label>Frames per second <output id="fpsValue">17</output>
+        <input id="fps" type="range" min="4" max="30" value="17">
+      </label>
+      <button id="pause">Pause</button>
+      <button id="full">Full screen</button>
+    </div>
+    <p class="hint">With 2 codes, hold the phone sideways. Changing the data per code restarts the transfer on the phone. The codes flicker quickly.</p>
+  </main>
+  <script type="module" src="./src/ui/send.ts"></script>
+</body>
+</html>

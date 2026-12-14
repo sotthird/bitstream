@@ -1,0 +1,26 @@
+{
+  "name": "bitstream",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "phone": "vite build --mode phone && vite preview --mode phone --host",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "brotli-wasm": "^3.0.1",
+    "qrcode-generator": "^2.0.4",
+    "zxing-wasm": "^3.1.9"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}
