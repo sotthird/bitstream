@@ -105,6 +105,7 @@ describe('link measurements', () => {
     const stats = new LinkStats();
     // Numbers 10 to 19 were shown: all five even ones read, one odd one, one repeat.
     for (const seq of [10, 12, 14, 16, 18, 19, 19]) stats.add(seq);
+    expect(stats.shown).toBe(10);
     expect(stats.caught).toBeCloseTo(0.6);
     expect(stats.caughtOn(0)).toBe(1);
     expect(stats.caughtOn(1)).toBeCloseTo(0.2);

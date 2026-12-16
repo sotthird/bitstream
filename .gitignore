@@ -2,3 +2,4 @@ node_modules/
 dist/
 rust/target/
 rust/*/target/
+stats/

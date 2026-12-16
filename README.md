@@ -92,6 +92,13 @@ access.
 | The link code points to an old address | Restart `npm run phone`. The address is set when the site is built. |
 | Codes are not being read | Reduce the data per code, or switch to one code per frame. |
 
+## Transfer statistics
+
+When the site is served from your computer (`npm run phone` or `npm run dev`), the phone sends
+its measurements there after each successful transfer, and they are added to
+`stats/transfers.jsonl`, one line each. They describe the transfer, camera and device, not the
+file beyond its size. A hosted build sends nothing.
+
 ## Offline use
 
 A network is needed only to load the Receive page. To remove that requirement:

@@ -2,7 +2,7 @@
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
-export type ScanReply = { codes: Uint8Array[]; rescued: boolean } | { error: string };
+export type ScanReply = { codes: Uint8Array[]; rescued: boolean; ms: number } | { error: string };
 
 // Serve the decoder from this site, not the library's default CDN, so it works offline.
 prepareZXingModule({ overrides: { locateFile: () => wasmUrl } });
@@ -20,6 +20,7 @@ function scan(image: ImageData, thorough: boolean) {
 
 onmessage = async ({ data }: MessageEvent<ImageData>) => {
   try {
+    const began = performance.now();
     // Screen codes are upright, high contrast and large, so the quick pass usually does.
     let results = await scan(data, false);
     let rescued = false;
@@ -27,7 +28,7 @@ onmessage = async ({ data }: MessageEvent<ImageData>) => {
       results = await scan(data, true);
       rescued = results.length > 0;
     }
-    postMessage({ codes: results.map((r) => r.bytes), rescued } satisfies ScanReply);
+    postMessage({ codes: results.map((r) => r.bytes), rescued, ms: performance.now() - began } satisfies ScanReply);
   } catch (error) {
     postMessage({ error: (error as Error).message } satisfies ScanReply);
   }
