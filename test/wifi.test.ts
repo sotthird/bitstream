@@ -1,18 +1,20 @@
 import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, request, type Server } from 'node:http';
+import { connect, createServer as createHttp2 } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { safeName, wifiHandler } from '../server/wifi';
+import { safeName, wifiHandler, type WifiTransfer } from '../server/wifi';
 
 const KEY = 'a'.repeat(32);
 let folder: string;
 let server: Server;
 let port: number;
+const records: WifiTransfer[] = [];
 
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), 'bitstream-'));
-  server = createServer(wifiHandler(folder, KEY, 1000));
+  server = createServer(wifiHandler(folder, KEY, 1000, (t) => records.push(t)));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as { port: number }).port;
 });
@@ -82,5 +84,42 @@ describe('Wi-Fi shelf', () => {
       expect((await fetch(url(`/file?name=${encodeURIComponent(name)}`))).status).toBe(404);
     }
     await rm(outside);
+  });
+
+  it('records each file that goes through, without its name', async () => {
+    records.length = 0;
+    await add('private name.JPG', 'abc');
+    await (await fetch(url('/file?name=private%20name.JPG'))).text();
+    await add('huge.bin', 'x'.repeat(1001));
+    await fetch(url('/files'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(records.map((r) => [r.direction, r.ok, r.fileKind, r.fileBytes, r.movedBytes])).toEqual([
+      ['upload', true, 'jpg', 3, 3],
+      ['download', true, 'jpg', 3, 3],
+      ['upload', false, 'bin', 1001, 0],
+    ]);
+    expect(JSON.stringify(records)).not.toContain('private');
+  });
+
+  it('records the same over HTTP/2, which the HTTPS server speaks', async () => {
+    records.length = 0;
+    const two = createHttp2(wifiHandler(folder, KEY, 1000, (t) => records.push(t)) as never);
+    await new Promise<void>((resolve) => two.listen(0, '127.0.0.1', resolve));
+    const client = connect(`http://localhost:${(two.address() as { port: number }).port}`);
+    const ask = (method: string, path: string, body?: string) =>
+      new Promise<void>((resolve) => {
+        const stream = client.request({ ':method': method, ':path': `${path}&key=${KEY}`, ...(body && { 'content-length': body.length }) });
+        stream.on('end', resolve).resume();
+        stream.end(body);
+      });
+    await ask('POST', '/files?name=two.txt', 'hello');
+    await ask('GET', '/file?name=two.txt');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    client.close();
+    two.close();
+    expect(records.map((r) => [r.direction, r.ok, r.movedBytes, r.local])).toEqual([
+      ['upload', true, 5, true],
+      ['download', true, 5, true],
+    ]);
   });
 });

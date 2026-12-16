@@ -94,24 +94,15 @@ access.
 
 ## Transfer statistics
 
-When the site is served from your computer (`npm run phone` or `npm run dev`), the phone sends
-its measurements there after each successful transfer, and they are added to
-`stats/transfers.jsonl`, one line each. They describe the transfer, camera and device, not the
-file beyond its size. A hosted build sends nothing.
+When your computer serves the site, every transfer adds a line to `stats/transfers.jsonl`:
 
-## Sharing over Wi-Fi
+- **QR codes** (`npm run phone` or `npm run dev`): the phone reports each file it finishes, with
+  camera and reading measurements. A transfer that is abandoned part way is not recorded.
+- **Wi-Fi** (`npm run phone`): the server records each upload and download, including failed
+  ones, with size, duration, speed and device.
 
-For large files, when both devices are on the same network, `npm run phone` also provides a
-shared shelf that works in both directions.
-
-1. On the computer, open the `Local:` address and select **Share files over Wi-Fi**.
-2. Scan the code on that page with the iPhone.
-3. Add files on either device and download them on the other.
-
-Files travel unchanged over HTTPS and are kept in `shared/` in the project until you delete
-them. The link carries a key that changes each time the server starts; anyone who has it can
-read and add files, so do not pass it on. The limit is 2 GB per file. A hosted build does not
-include this.
+File names and contents are not recorded, only the type of file and its size. A hosted build
+records nothing.
 
 ## Offline use
 

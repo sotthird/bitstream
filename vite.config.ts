@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defineConfig, type Connect, type Plugin } from 'vite';
-import { wifiHandler } from './server/wifi.ts';
+import { appendStat } from './server/stats.ts';
+import { MAX_FILE, wifiHandler } from './server/wifi.ts';
 
 /** Writes sw.js listing every built file, so both pages work offline once visited. */
 function offline(): Plugin {
@@ -37,7 +37,7 @@ self.addEventListener('fetch', (e) => e.respondWith(
  * the local servers only: anyone on the network can post, so entries are small and checked.
  */
 function saveStats(): Plugin {
-  const folder = new URL('./stats/', import.meta.url);
+  const folder = fileURLToPath(new URL('./stats/', import.meta.url));
   const receive: Connect.NextHandleFunction = (request, response, next) => {
     if (request.method !== 'POST') return next();
     let body = '';
@@ -48,9 +48,7 @@ function saveStats(): Plugin {
     });
     request.on('end', () => {
       try {
-        const entry = { savedAt: new Date().toISOString(), ...JSON.parse(body) };
-        mkdirSync(folder, { recursive: true });
-        appendFileSync(new URL('transfers.jsonl', folder), JSON.stringify(entry) + '\n');
+        appendStat(folder, JSON.parse(body));
         response.statusCode = 204;
       } catch {
         response.statusCode = 400;
@@ -70,7 +68,9 @@ function wifi(): Plugin {
   return {
     name: 'wifi',
     configurePreviewServer(server) {
-      const handle = wifiHandler(fileURLToPath(new URL('./shared/', import.meta.url)));
+      const stats = fileURLToPath(new URL('./stats/', import.meta.url));
+      const shared = fileURLToPath(new URL('./shared/', import.meta.url));
+      const handle = wifiHandler(shared, undefined, MAX_FILE, (transfer) => appendStat(stats, transfer));
       server.middlewares.use('/api/wifi', (request, response) => void handle(request, response));
       // Node gives a request five minutes; a large file over a weak signal takes longer.
       (server.httpServer as Server).requestTimeout = 60 * 60 * 1000;
