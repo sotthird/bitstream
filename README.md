@@ -151,6 +151,28 @@ The Receive page also reports diagnostic figures under **Technical details**:
 | Left and right | A large difference suggests glare, an angle or a focus problem |
 | Reads per code | A value well above 1 indicates room for a higher frame rate |
 
+## AirDrop (Linux, experimental)
+
+The computer can receive from an iPhone by AirDrop. Files go to `shared/`, so they appear on
+the Wi-Fi page.
+
+```bash
+npm run build:airdrop      # needs Rust
+sudo airdrop/install.sh    # once, and again after a rebuild or moving the folder
+npm run phone
+```
+
+On the computer, open the Wi-Fi page at its localhost address and press **Receive by
+AirDrop**. On the iPhone, set AirDrop to **Everyone**, share, and pick **Bitstream**. Then press
+**Accept** on the Wi-Fi page within 35 seconds.
+
+- The computer **leaves Wi-Fi** for up to three minutes, then reconnects. If it does not:
+  `sudo bash airdrop/giveback.sh`.
+- Receiving only. It needs NetworkManager, systemd and a Wi-Fi card that can inject frames;
+  tried on an Intel AX201.
+- The service runs as root, and its code has not been security reviewed.
+- Remove it with `sudo airdrop/uninstall.sh`.
+
 ## Architecture
 
 1. **Packaging.** The file is compressed if beneficial and labelled with its name, type and
@@ -187,8 +209,15 @@ The Receive page also reports diagnostic figures under **Technical details**:
 |---|---|
 | `src/core/` | Wrappers around the Rust core, settings and statistics |
 | `rust/` | The core: packaging, compression, integrity check, packets, fountain code and QR encoding, compiled to `src/core/bitstream_core.wasm`; PNG optimisation is in `rust/png/`. Both `.wasm` files are checked in |
-| `server/` | The Wi-Fi shelf, run by the local server |
+| `server/` | The Wi-Fi shelf and the AirDrop controls, run by the local server |
+| `airdrop/` | The AirDrop receiver and its service; see [its notice](airdrop/NOTICE.md) |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
 | `index.html`, `send.html`, `receive.html` | Application pages |
 | `vite.config.ts` | Build, offline support and phone mode |
+
+## License
+
+Bitstream is licensed under [GPL-3.0-only](LICENSE). The AirDrop receiver comes from
+[airdropd](https://github.com/alexfrih/airdropd) and the projects it builds on; see
+[airdrop/NOTICE.md](airdrop/NOTICE.md).

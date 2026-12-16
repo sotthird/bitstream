@@ -61,11 +61,16 @@ function send(response: ServerResponse, status: number, body?: unknown): void {
 }
 
 /** Asked from this computer by a local name, so a web site cannot pose as one (DNS rebinding). */
-function isLocal(request: IncomingMessage): boolean {
+export function isLocal(request: IncomingMessage): boolean {
   const from = request.socket.remoteAddress ?? '';
   // HTTP/2, which the HTTPS server speaks, names the host differently.
   const host = String(request.headers.host ?? request.headers[':authority'] ?? '');
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(from) && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host);
+}
+
+export function hasKey(url: URL, key: string): boolean {
+  const given = Buffer.from(url.searchParams.get('key') ?? '');
+  return given.length === Buffer.byteLength(key) && timingSafeEqual(given, Buffer.from(key));
 }
 
 async function list(folder: string): Promise<SharedFile[]> {
@@ -194,8 +199,7 @@ export function wifiHandler(folder: string, key = randomBytes(16).toString('hex'
     const route = `${request.method} ${url.pathname}`;
     if (route === 'GET /key') return isLocal(request) ? send(response, 200, { key }) : send(response, 403);
 
-    const given = Buffer.from(url.searchParams.get('key') ?? '');
-    if (given.length !== key.length || !timingSafeEqual(given, Buffer.from(key))) return send(response, 403);
+    if (!hasKey(url, key)) return send(response, 403);
     const name = url.searchParams.get('name') ?? '';
     try {
       if (route === 'GET /files') return send(response, 200, await list(folder));

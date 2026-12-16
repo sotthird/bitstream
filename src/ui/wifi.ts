@@ -1,3 +1,4 @@
+import type { AirdropStatus } from '../../server/airdrop';
 import type { SharedFile } from '../../server/wifi';
 import { qrModules } from '../core/qr';
 import { loadRust } from '../core/rust';
@@ -88,6 +89,61 @@ async function refresh(): Promise<void> {
   );
 }
 
+const airdropButton = $<HTMLButtonElement>('airdropButton');
+const airdropInfo = $('airdropInfo');
+let airdrop: AirdropStatus['state'] = 'off';
+let asked = '';
+let answered = '';
+
+/** Shown on this computer only: the server answers nobody else. */
+async function refreshAirdrop(): Promise<void> {
+  const reply = await fetch(new URL(`api/airdrop/status?key=${key}`, location.href)).catch(() => null);
+  if (!reply?.ok) return;
+  const { state, secondsLeft, ask } = (await reply.json()) as AirdropStatus;
+  airdrop = state;
+  $('airdropAsk').hidden = !ask || ask.id === answered;
+  // Rewritten only for a new request, so a screen reader announces it once.
+  if (ask && ask.id !== asked) {
+    asked = ask.id;
+    const what = ask.files.map((f) => `${f.name} (${formatSize(f.size)})`).join(', ') || 'a file';
+    $('airdropAskText').textContent = `${ask.sender || 'An Apple device'} wants to send ${what}.`;
+  }
+  airdropInfo.textContent = {
+    missing: 'Not set up yet. In the project folder run: npm run build:airdrop, then sudo airdrop/install.sh',
+    off: 'This computer leaves Wi-Fi for up to 3 minutes while it receives from an iPhone.',
+    starting: 'Starting…',
+    on: `On the iPhone, set AirDrop to Everyone, share, and pick Bitstream. Then press Accept here. ${formatTime(secondsLeft)} left.`,
+    stopping: 'Reconnecting to Wi-Fi…',
+    failed: 'AirDrop stopped with an error. Details: journalctl -u bitstream-airdrop',
+  }[state];
+  airdropButton.hidden = state === 'missing';
+  airdropButton.disabled = state === 'stopping';
+  airdropButton.textContent = state === 'on' || state === 'starting' ? 'Stop' : 'Receive by AirDrop';
+  $('airdropCard').hidden = false;
+}
+
+async function toggleAirdrop(): Promise<void> {
+  const stop = airdrop === 'on' || airdrop === 'starting';
+  if (!stop && !confirm('This computer will leave Wi-Fi for up to 3 minutes. Start?')) return;
+  airdropButton.disabled = true;
+  const reply = await fetch(new URL(`api/airdrop/${stop ? 'stop' : 'start'}?key=${key}`, location.href), { method: 'POST' }).catch(() => null);
+  if (reply?.ok) return refreshAirdrop();
+  airdropInfo.textContent = 'That did not work. Run sudo airdrop/install.sh again.';
+  airdropButton.disabled = false;
+}
+
+async function answer(accept: boolean): Promise<void> {
+  answered = asked;
+  $('airdropAsk').hidden = true;
+  const query = new URLSearchParams({ id: asked, accept: accept ? '1' : '0', key });
+  const reply = await fetch(new URL(`api/airdrop/answer?${query}`, location.href), { method: 'POST' }).catch(() => null);
+  if (!reply?.ok) airdropInfo.textContent = 'Too late to answer. Send it again from the iPhone.';
+}
+
+$('airdropAccept').addEventListener('click', () => void answer(true));
+$('airdropDecline').addEventListener('click', () => void answer(false));
+airdropButton.addEventListener('click', () => void toggleAirdrop());
+
 /** XMLHttpRequest rather than fetch: it reports how much of the upload has gone. */
 function upload(file: File, label: string): Promise<boolean> {
   // iPhones sometimes hand over a photo or video with nothing in it.
@@ -157,7 +213,10 @@ async function start(): Promise<void> {
     return;
   }
   const again = async () => {
-    if (document.visibilityState === 'visible') await refresh();
+    if (document.visibilityState === 'visible') {
+      await refresh();
+      if (computer) await refreshAirdrop();
+    }
     setTimeout(again, 2000);
   };
   await again();

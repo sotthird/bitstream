@@ -25,6 +25,19 @@
         <canvas id="code"></canvas>
       </section>
 
+      <section id="airdropCard" class="card" hidden>
+        <h2>Receive by AirDrop</h2>
+        <p id="airdropInfo" class="hint" role="status"></p>
+        <div id="airdropAsk" hidden>
+          <p id="airdropAskText" role="alert"></p>
+          <div class="toolbar">
+            <button id="airdropAccept" class="primary" type="button">Accept</button>
+            <button id="airdropDecline" type="button">Decline</button>
+          </div>
+        </div>
+        <button id="airdropButton" type="button" hidden></button>
+      </section>
+
       <section class="card">
         <h2>Add files</h2>
         <label class="drop">

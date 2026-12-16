@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defineConfig, type Connect, type Plugin } from 'vite';
+import { airdropHandler } from './server/airdrop.ts';
 import { appendStat } from './server/stats.ts';
 import { MAX_FILE, wifiHandler } from './server/wifi.ts';
 
@@ -74,15 +75,18 @@ function saveStats(): Plugin {
   };
 }
 
-/** The shared shelf behind the Wi-Fi page (server/wifi.ts). */
+/** The shared shelf behind the Wi-Fi page (server/wifi.ts), and AirDrop into it (server/airdrop.ts). */
 function wifi(): Plugin {
   return {
     name: 'wifi',
     configurePreviewServer(server) {
       const stats = fileURLToPath(new URL('./stats/', import.meta.url));
       const shared = fileURLToPath(new URL('./shared/', import.meta.url));
-      const handle = wifiHandler(shared, undefined, MAX_FILE, (transfer) => appendStat(stats, transfer));
+      const key = randomBytes(16).toString('hex');
+      const handle = wifiHandler(shared, key, MAX_FILE, (transfer) => appendStat(stats, transfer));
       server.middlewares.use('/api/wifi', (request, response) => void handle(request, response));
+      const airdrop = airdropHandler(shared, key);
+      server.middlewares.use('/api/airdrop', (request, response) => void airdrop(request, response));
       // Node gives a request five minutes; a large file over a weak signal takes longer.
       (server.httpServer as Server).requestTimeout = 60 * 60 * 1000;
     },

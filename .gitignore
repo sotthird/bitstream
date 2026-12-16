@@ -2,5 +2,6 @@ node_modules/
 dist/
 rust/target/
 rust/*/target/
+airdrop/target/
 stats/
 shared/
