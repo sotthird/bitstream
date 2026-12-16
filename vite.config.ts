@@ -7,8 +7,17 @@ import { defineConfig, type Connect, type Plugin } from 'vite';
 import { appendStat } from './server/stats.ts';
 import { MAX_FILE, wifiHandler } from './server/wifi.ts';
 
-/** Writes sw.js listing every built file, so both pages work offline once visited. */
-function offline(): Plugin {
+/**
+ * The worker for `npm run phone`, where nothing is cached: Safari can send uploads empty
+ * when they pass through a worker. It also takes over from a caching one installed before.
+ */
+const NO_CACHE = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(
+  caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).then(() => self.clients.claim())));
+`;
+
+/** Writes sw.js listing every built file, so a hosted site works offline once visited. */
+function offline(cache: boolean): Plugin {
   return {
     name: 'offline',
     apply: 'build',
@@ -19,13 +28,15 @@ function offline(): Plugin {
       this.emitFile({
         type: 'asset',
         fileName: 'sw.js',
-        source: `const CACHE = 'bitstream-${version}';
+        source: !cache ? NO_CACHE : `const CACHE = 'bitstream-${version}';
 const FILES = ${JSON.stringify(files)};
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))));
 self.addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))));
-self.addEventListener('fetch', (e) => e.respondWith(
-  caches.match(e.request, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(e.request))));
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(caches.match(e.request, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(e.request)));
+});
 `,
       });
     },
@@ -98,7 +109,7 @@ export default defineConfig(({ mode, command }) => ({
   // Relative paths, so the site works under any folder (for example GitHub Pages).
   base: './',
   // "phone" mode serves HTTPS with a self-signed certificate: iOS needs it for the camera.
-  plugins: [offline(), saveStats(), ...(mode === 'phone' ? [wifi(), basicSsl()] : [])],
+  plugins: [offline(mode !== 'phone'), saveStats(), ...(mode === 'phone' ? [wifi(), basicSsl()] : [])],
   // The development server can read the project folder; keep what was shared out of it.
   server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/shared/**'] } },
   worker: { format: 'es' },

@@ -121,13 +121,18 @@ async function keep(folder: string, partial: string, name: string): Promise<stri
   }
 }
 
-async function upload(folder: string, name: string, limit: number, record: Record, request: IncomingMessage, response: ServerResponse) {
+async function upload(folder: string, name: string, size: number, limit: number, record: Record, request: IncomingMessage, response: ServerResponse) {
   const length = Number(request.headers['content-length'] ?? NaN);
   if (!Number.isInteger(length)) return send(response, 411);
   const ended = timer(record, 'upload', name, length, request);
   if (length > limit) {
     ended(false, 0);
     return send(response, 413);
+  }
+  // The page says how big the file is; a browser that drops the contents is caught here.
+  if (length === 0 || length !== size) {
+    ended(false, 0);
+    return send(response, 400);
   }
   await mkdir(folder, { recursive: true });
   const partial = join(folder, PARTIAL + randomBytes(8).toString('hex'));
@@ -194,7 +199,7 @@ export function wifiHandler(folder: string, key = randomBytes(16).toString('hex'
     const name = url.searchParams.get('name') ?? '';
     try {
       if (route === 'GET /files') return send(response, 200, await list(folder));
-      if (route === 'POST /files') return await upload(folder, safeName(name), limit, record, request, response);
+      if (route === 'POST /files') return await upload(folder, safeName(name), Number(url.searchParams.get('size')), limit, record, request, response);
       if (route === 'GET /file') return await download(folder, name, record, request, response);
       send(response, 404);
     } catch {

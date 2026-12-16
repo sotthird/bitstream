@@ -90,10 +90,15 @@ async function refresh(): Promise<void> {
 
 /** XMLHttpRequest rather than fetch: it reports how much of the upload has gone. */
 function upload(file: File, label: string): Promise<boolean> {
+  // iPhones sometimes hand over a photo or video with nothing in it.
+  if (!file.size) {
+    uploadInfo.textContent = `${file.name} came through empty, so it was not sent. Choose it again, or save it to the Files app and pick it from there.`;
+    return Promise.resolve(false);
+  }
   const started = performance.now();
   return new Promise((resolve) => {
     const request = new XMLHttpRequest();
-    request.open('POST', api('files', { name: file.name }));
+    request.open('POST', api('files', { name: file.name, size: String(file.size) }));
     request.upload.onprogress = ({ loaded }) => {
       progress.value = loaded / Math.max(1, file.size);
       const seconds = (performance.now() - started) / 1000;

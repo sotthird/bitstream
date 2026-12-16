@@ -24,7 +24,8 @@ afterAll(async () => {
 });
 
 const url = (path: string, key = KEY) => `http://127.0.0.1:${port}${path}${path.includes('?') ? '&' : '?'}key=${key}`;
-const add = (name: string, body: string) => fetch(url(`/files?name=${encodeURIComponent(name)}`), { method: 'POST', body });
+const add = (name: string, body: string, size = Buffer.byteLength(body)) =>
+  fetch(url(`/files?name=${encodeURIComponent(name)}&size=${size}`), { method: 'POST', body });
 const names = async () => ((await (await fetch(url('/files'))).json()) as { name: string }[]).map((f) => f.name).sort();
 
 describe('Wi-Fi shelf', () => {
@@ -67,11 +68,18 @@ describe('Wi-Fi shelf', () => {
     const before = await readdir(folder);
     expect((await add('big', 'x'.repeat(1001))).status).toBe(413);
     await new Promise<void>((resolve) => {
-      const broken = request({ port, host: '127.0.0.1', method: 'POST', path: `/files?name=cut&key=${KEY}`, headers: { 'content-length': 500 } });
+      const broken = request({ port, host: '127.0.0.1', method: 'POST', path: `/files?name=cut&size=500&key=${KEY}`, headers: { 'content-length': 500 } });
       broken.on('error', () => resolve());
       broken.write('only part', () => setTimeout(() => broken.destroy(new Error('cut')), 50));
     });
     await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await readdir(folder)).toEqual(before);
+  });
+
+  it('refuses a file that arrives empty or short', async () => {
+    const before = await readdir(folder);
+    expect((await add('empty.mov', '')).status).toBe(400);
+    expect((await add('lost.mov', '', 500)).status).toBe(400);
     expect(await readdir(folder)).toEqual(before);
   });
 
@@ -112,7 +120,7 @@ describe('Wi-Fi shelf', () => {
         stream.on('end', resolve).resume();
         stream.end(body);
       });
-    await ask('POST', '/files?name=two.txt', 'hello');
+    await ask('POST', '/files?name=two.txt&size=5', 'hello');
     await ask('GET', '/file?name=two.txt');
     await new Promise((resolve) => setTimeout(resolve, 100));
     client.close();
