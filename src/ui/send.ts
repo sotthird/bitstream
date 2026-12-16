@@ -4,6 +4,7 @@ import type { Matrix } from './encode.worker';
 import { createSender } from '../core/session';
 import { autoSettings, type Settings } from '../core/settings';
 import { $, formatSize, formatTime, keepAwake, remember } from './common';
+import { shrink } from './shrink';
 
 const canvas = $<HTMLCanvasElement>('canvas');
 const stage = $('stage');
@@ -16,7 +17,9 @@ const toggle = $<HTMLButtonElement>('toggle');
 const linkHint = $('linkHint');
 const text = $<HTMLTextAreaElement>('text');
 const auto = $<HTMLInputElement>('auto');
+const original = $<HTMLInputElement>('original');
 remember(auto, 'auto');
+remember(original, 'original');
 remember(count, 'count');
 remember(block, 'block');
 remember(fps, 'fps');
@@ -36,6 +39,10 @@ const link = receiveUrl();
 
 type Sender = Awaited<ReturnType<typeof createSender>>;
 let file: File | null = null;
+/** The smaller copy of the chosen file, made once; null if there is none worth sending. */
+let smaller: Promise<File | null> | null = null;
+/** Bytes in what is being sent: the chosen file or its smaller copy. */
+let sendingSize = 0;
 let sender: Sender | null = null;
 let seq = 0;
 let paused = false;
@@ -111,14 +118,18 @@ async function load(): Promise<void> {
   queue = [];
   info.textContent = 'Preparing…';
   try {
-    if (file.size > MAX_TOTAL_LEN) throw new Error(`Files over ${formatSize(MAX_TOTAL_LEN)} are not supported`);
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const chosen = file;
+    if (chosen.size > MAX_TOTAL_LEN) throw new Error(`Files over ${formatSize(MAX_TOTAL_LEN)} are not supported`);
+    // Images are made smaller unless the setting says otherwise.
+    const copy = original.checked ? null : await (smaller ??= shrink(chosen));
+    const payload = copy ?? chosen;
+    const bytes = new Uint8Array(await payload.arrayBuffer());
     const size = auto.checked ? (length: number) => autoSettings(length).block : Number(block.value);
-    const next = await createSender(file.name, file.type, bytes, size);
+    const next = await createSender(payload.name, payload.type, bytes, size);
     if (next.packedLength > MAX_TOTAL_LEN) throw new Error('File is too large');
     if (mine !== generation) return; // a newer choice won
     sender = next;
-    chosenSettings = autoSettings(next.packedLength);
+    sendingSize = payload.size;
     seq = 0;
     restart();
     toggle.hidden = false;
@@ -138,7 +149,7 @@ function describe(): void {
   const { count: codes, fps: rate } = current();
   const seconds = (sender.blocks * 1.35) / (rate * codes);
   info.textContent =
-    `${what} is ready (${formatSize(file.size)}). ` +
+    `${what} is ready (${formatSize(sendingSize)}). ` +
     (still() ? 'It fits in a single code.' : `It should take about ${formatTime(seconds)}.`);
   $('holdHint').textContent = still()
     ? 'On your iPhone, tap Start camera and point it at the code.'
@@ -228,6 +239,7 @@ requestAnimationFrame(tick);
 function choose(chosen: File | undefined): void {
   if (!chosen) return;
   file = chosen;
+  smaller = null;
   void load();
 }
 
@@ -266,6 +278,7 @@ document.addEventListener('drop', (e) => {
   choose(e.dataTransfer.files[0]);
 });
 block.addEventListener('change', () => void load());
+original.addEventListener('change', () => void load());
 count.addEventListener('change', () => {
   restart();
   describe();

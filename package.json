@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:wasm": "cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml && cp rust/target/wasm32-unknown-unknown/release/bitstream_core.wasm src/core/"
+    "build:wasm": "cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml && cp rust/target/wasm32-unknown-unknown/release/bitstream_core.wasm src/core/ && CFLAGS_wasm32_unknown_unknown=\"-I$PWD/rust/png/shim\" cargo build --release --target wasm32-unknown-unknown --manifest-path rust/png/Cargo.toml && cp rust/png/target/wasm32-unknown-unknown/release/bitstream_png.wasm src/core/"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^5.3.1",
