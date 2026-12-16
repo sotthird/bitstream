@@ -162,10 +162,12 @@ The Receive page also reports diagnostic figures under **Technical details**:
 | `npm test` | Core logic tests, including QR encoding and decoding |
 | `npm run typecheck` | Static type checking |
 | `npm run build` | Production build in `dist/` |
+| `npm run build:wasm` | Rebuilds the Rust code; needs Rust with the `wasm32-unknown-unknown` target |
 
 | Path | Contents |
 |---|---|
 | `src/core/` | File packaging, fountain code, packet format and statistics |
+| `rust/` | QR encoding and fountain packet generation, compiled to `src/core/bitstream_core.wasm`, which is checked in |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
 | `index.html`, `send.html`, `receive.html` | Application pages |

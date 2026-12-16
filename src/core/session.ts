@@ -2,6 +2,7 @@ import { Decoder, Encoder } from './fountain';
 import { pack, sha256, unpack, type ReceivedFile } from './container';
 import { readPacket, writePacket } from './packet';
 import { LinkStats } from './stats';
+import { loadRust } from './rust';
 
 /** Sender side: a file becomes an endless numbered stream of packets. */
 export async function createSender(
@@ -14,6 +15,7 @@ export async function createSender(
   const data = await pack(name, type, bytes);
   const blockSize = typeof size === 'number' ? size : size(data.length);
   const session = parseInt((await sha256(data)).slice(0, 8), 16);
+  await loadRust();
   const encoder = new Encoder(data, blockSize);
   return {
     packedLength: data.length,

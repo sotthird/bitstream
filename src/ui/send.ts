@@ -171,13 +171,15 @@ function paint(codes: Matrix[]): void {
   const quiet = 4;
   const cell = codes[0]!.size + quiet * 2;
   const ratio = window.devicePixelRatio || 1;
-  // Whole device pixels per module keep the edges sharp.
-  const scale = Math.max(
-    1,
-    Math.floor(Math.min(stage.clientHeight / cell, stage.clientWidth / (cell * codes.length)) * ratio),
-  );
-  const width = cell * codes.length * scale;
-  const height = cell * scale;
+  const fit = Math.min(stage.clientHeight / cell, stage.clientWidth / (cell * codes.length)) * ratio;
+  // Whole device pixels per module look cleanest, but when rounding down would lose a
+  // quarter or more of the size, modules a pixel uneven read far better than small ones.
+  const whole = Math.max(1, Math.floor(fit));
+  const scale = fit / whole >= 1.25 ? fit : whole;
+  /** Module number to canvas pixel; edges always land on whole pixels, so stay sharp. */
+  const at = (module: number) => Math.round(module * scale);
+  const width = at(cell * codes.length);
+  const height = at(cell);
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
@@ -193,7 +195,7 @@ function paint(codes: Matrix[]): void {
       if (!cells[i]) continue;
       const x = n * cell + quiet + (i % size);
       const y = quiet + Math.floor(i / size);
-      context.fillRect(x * scale, y * scale, scale, scale);
+      context.fillRect(at(x), at(y), at(x + 1) - at(x), at(y + 1) - at(y));
     }
   });
 }

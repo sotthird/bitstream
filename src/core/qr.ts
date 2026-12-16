@@ -1,7 +1,9 @@
-import qrcode from 'qrcode-generator';
+import { qrEncode } from './rust';
 
 export interface Modules {
   size: number;
+  /** One byte per module, row by row: 1 is dark. */
+  cells: Uint8Array<ArrayBuffer>;
   dark: (row: number, col: number) => boolean;
 }
 
@@ -17,13 +19,8 @@ export function eccFor(length: number): EccLevel {
   return 'L';
 }
 
-/** Encode raw bytes as the smallest QR code that holds them. */
+/** Encode raw bytes as the smallest QR code that holds them. Needs loadRust() first. */
 export function qrModules(bytes: Uint8Array, level: EccLevel = eccFor(bytes.length)): Modules {
-  const qr = qrcode(0, level);
-  // The library takes a string and keeps the low byte of each character.
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
-  qr.addData(binary, 'Byte');
-  qr.make();
-  return { size: qr.getModuleCount(), dark: (r, c) => qr.isDark(r, c) };
+  const { size, cells } = qrEncode(bytes, { L: 0, M: 1, Q: 2 }[level]);
+  return { size, cells, dark: (row: number, col: number) => cells[row * size + col] === 1 };
 }

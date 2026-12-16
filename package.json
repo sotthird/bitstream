@@ -9,12 +9,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:wasm": "cargo build --release --target wasm32-unknown-unknown --manifest-path rust/Cargo.toml && cp rust/target/wasm32-unknown-unknown/release/bitstream_core.wasm src/core/"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^5.3.1",
     "brotli-wasm": "^3.0.1",
-    "qrcode-generator": "^2.0.4",
     "zxing-wasm": "^3.1.9"
   },
   "devDependencies": {

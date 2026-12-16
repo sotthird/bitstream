@@ -9,7 +9,10 @@ import { eccFor, qrModules, type EccLevel } from '../src/core/qr';
 import { noteLink } from '../src/core/note';
 import { autoSettings } from '../src/core/settings';
 import { LinkStats } from '../src/core/stats';
+import { loadRust } from '../src/core/rust';
 import { createSender, Receiver } from '../src/core/session';
+
+await loadRust(readFileSync(new URL('../src/core/bitstream_core.wasm', import.meta.url)));
 
 /** Deterministic pseudo-random numbers, so failures reproduce. */
 function random(seed: number) {
