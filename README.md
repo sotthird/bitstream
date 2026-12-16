@@ -29,6 +29,8 @@ Receive page on a phone and point it at the animation to receive it.
 ## Features
 
 - **Any file type**, transferred byte for byte.
+- **Text and links.** Paste into the Send page; the phone shows the text, with buttons to copy
+  it or open the link.
 - **Tolerant of missed frames.** A fountain code allows codes to be received in any order.
 - **Integrity checked.** Each file is verified against its SHA-256 fingerprint before it can
   be saved.
@@ -37,7 +39,8 @@ Receive page on a phone and point it at the animation to receive it.
 
 ## Performance
 
-Measured on an iPhone using Safari, with two codes of 2900 bytes and the camera set to 720p:
+Measured on an iPhone using Safari, with two codes of 2900 bytes and the camera set to 720p (the default is now 1080p, which is
+easier to aim; its speed has not been measured):
 
 | File size | Approximate transfer time |
 |---|---|
@@ -68,8 +71,10 @@ access.
 2. Scan the displayed QR code with the iPhone's Camera app to open the Receive page. Both
    devices must be on the same Wi-Fi network for this step.
 3. On the phone, tap **Start camera** and hold the device in landscape orientation.
-4. On the computer, choose a file and select **Start sending**.
-5. When the transfer completes, tap **Save file** on the phone.
+4. On the computer, choose a file, or paste text and select **Send text**. Then select
+   **Start sending**.
+5. When the transfer completes, tap **Save file** on the phone. For text, the
+   phone shows it and offers **Copy to clipboard**.
 
 ### Troubleshooting
 
@@ -95,17 +100,29 @@ operation has been verified in Chromium but not yet on iOS.
 
 ## Configuration
 
-| Setting | Page | Default |
+By default the Send page chooses its settings from the size of the file after compression:
+
+| Size to send | Codes | Data per code | Frames per second |
+|---|---|---|---|
+| Up to 900 B | 1, not changing | The whole file | None |
+| Up to 20 KB | 1 | Up to 600 bytes | 6 |
+| Up to 150 KB | 1 | Up to 1500 bytes | 10 |
+| Larger | 2 | Up to 2900 bytes | 17 |
+
+To set them by hand, open **Settings** and turn off **Choose from the file size**. Both pages
+remember their settings in the browser.
+
+| Setting | Page | Default when set by hand |
 |---|---|---|
 | Codes per frame | Send | 2 |
 | Data per code | Send | 2900 bytes |
 | Frames per second, per code | Send | 17 |
-| Camera | Receive | 720p, 60 fps |
+| Camera | Receive | 1080p |
 
 The defaults favour speed. In poor conditions, 2000 bytes per code or fewer is more reliable.
 Adjust one setting at a time and compare the throughput reported on the phone.
 
-The Receive page also reports diagnostic figures:
+The Receive page also reports diagnostic figures under **Technical details**:
 
 | Figure | Interpretation |
 |---|---|
@@ -124,14 +141,18 @@ The Receive page also reports diagnostic figures:
    only slightly more packets than there are blocks, in any combination.
 3. **Display.** Two QR codes are shown side by side and updated alternately, so that a frame
    captured during a change still contains one intact code.
-4. **Reception.** Background workers scan camera frames in parallel. The rebuilt file is
-   verified before it is offered for saving.
+4. **Reception.** Background workers scan camera frames in parallel, and take a second,
+   slower look at frames where nothing was read. The rebuilt file is verified before it is
+   offered for saving.
+5. **Error correction.** Codes carrying up to 1500 bytes use stronger QR error correction,
+   which repairs glare and small covered patches. A code cut off at the edge of the picture
+   cannot be repaired; a later code replaces it.
 
 ## Limitations
 
 - Maximum file size is 50 MB. The application is designed for files of about 5 MB.
 - Transfers are not encrypted. Anyone able to record the screen can recover the file.
-- Transfers cannot be resumed after the Receive page is closed.
+- If the camera stops, progress is kept until the Receive page is closed or reloaded.
 
 ## Development
 
@@ -141,10 +162,12 @@ The Receive page also reports diagnostic figures:
 | `npm test` | Core logic tests, including QR encoding and decoding |
 | `npm run typecheck` | Static type checking |
 | `npm run build` | Production build in `dist/` |
+| `npm run build:wasm` | Rebuilds the Rust code; needs Rust with the `wasm32-unknown-unknown` target |
 
 | Path | Contents |
 |---|---|
 | `src/core/` | File packaging, fountain code, packet format and statistics |
+| `rust/` | QR encoding and fountain packet generation, compiled to `src/core/bitstream_core.wasm`, which is checked in |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
 | `index.html`, `send.html`, `receive.html` | Application pages |

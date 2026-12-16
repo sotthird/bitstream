@@ -5,9 +5,14 @@ import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { Decoder, Encoder } from '../src/core/fountain';
 import { loadBrotli, pack, unpack } from '../src/core/container';
 import { readPacket, writePacket } from '../src/core/packet';
-import { qrModules } from '../src/core/qr';
+import { eccFor, qrModules, type EccLevel } from '../src/core/qr';
+import { noteLink } from '../src/core/note';
+import { autoSettings } from '../src/core/settings';
 import { LinkStats } from '../src/core/stats';
+import { loadRust } from '../src/core/rust';
 import { createSender, Receiver } from '../src/core/session';
+
+await loadRust(readFileSync(new URL('../src/core/bitstream_core.wasm', import.meta.url)));
 
 /** Deterministic pseudo-random numbers, so failures reproduce. */
 function random(seed: number) {
@@ -79,6 +84,11 @@ describe('packet', () => {
     expect(readPacket(writePacket(packet))).toEqual(packet);
   });
 
+  it('leaves no long runs of equal bytes in an empty payload', () => {
+    const sent = writePacket({ ...packet, payload: new Uint8Array(100) }).subarray(17);
+    expect(new Set(sent).size).toBeGreaterThan(50);
+  });
+
   it('rejects foreign and truncated codes', () => {
     expect(readPacket(new TextEncoder().encode('https://example.com/a/long/address'))).toBeNull();
     expect(readPacket(writePacket(packet).subarray(0, 60))).toBeNull();
@@ -98,6 +108,33 @@ describe('link measurements', () => {
     expect(stats.caughtOn(0)).toBe(1);
     expect(stats.caughtOn(1)).toBeCloseTo(0.2);
     expect(stats.readsPerCode).toBeCloseTo(7 / 6);
+  });
+});
+
+describe('pasted notes', () => {
+  it('offers to open web addresses only', () => {
+    expect(noteLink(' https://example.com/a?b=1 \n')).toBe('https://example.com/a?b=1');
+    for (const text of ['javascript:alert(1)', 'data:text/html,hi', 'see https://example.com', 'hello', '']) {
+      expect(noteLink(text)).toBeNull();
+    }
+  });
+});
+
+describe('automatic settings', () => {
+  it('uses one still code for a tiny package and gets denser with size', () => {
+    expect(autoSettings(10)).toMatchObject({ count: 1, block: 64 });
+    expect(autoSettings(187)).toMatchObject({ count: 1, block: 187 });
+    expect(autoSettings(1_000)).toMatchObject({ count: 1, block: 500 });
+    expect(autoSettings(100_000)).toMatchObject({ count: 1, block: 1493 });
+    expect(autoSettings(1_000_000)).toEqual({ count: 2, block: 2899, fps: 17 });
+  });
+
+  it('delivers a tiny file in a single code', async () => {
+    const sender = await createSender('a.txt', 'text/plain', new TextEncoder().encode('hi'), (n) => autoSettings(n).block);
+    expect(sender.blocks).toBe(1);
+    const receiver = new Receiver();
+    receiver.accept(sender.packet(0));
+    expect(receiver.complete).toBe(true);
   });
 });
 
@@ -147,6 +184,36 @@ describe('through real QR codes', () => {
     expect(results).toHaveLength(1);
     return results[0]!.bytes;
   }
+
+  /** Decodes a code with a white square over `share` of its area, away from the corners. */
+  async function scanDamaged(packet: Uint8Array, level: EccLevel, share: number) {
+    const { size, dark } = qrModules(packet, level);
+    const hole = Math.round(size * Math.sqrt(share));
+    const from = Math.floor((size - hole) / 2);
+    const scale = 4;
+    const width = (size + 8) * scale;
+    const data = new Uint8ClampedArray(width * width * 4).fill(255);
+    for (let y = 0; y < size * scale; y++) {
+      for (let x = 0; x < size * scale; x++) {
+        const row = Math.floor(y / scale), col = Math.floor(x / scale);
+        const covered = row >= from && row < from + hole && col >= from && col < from + hole;
+        if (covered || !dark(row, col)) continue;
+        const at = ((y + 4 * scale) * width + x + 4 * scale) * 4;
+        data.fill(0, at, at + 3);
+      }
+    }
+    const results = await readBarcodes({ data, width, height: width } as ImageData, { formats: ['QRCode'] });
+    return results[0]?.bytes;
+  }
+
+  it('survives a covered patch at the stronger levels', async () => {
+    expect([eccFor(500), eccFor(1500), eccFor(2900)]).toEqual(['Q', 'M', 'L']);
+    for (const [length, level, share] of [[617, 'Q', 0.15], [1500, 'M', 0.08]] as const) {
+      const packet = bytes(length, 5);
+      expect(await scanDamaged(packet, level, share)).toEqual(packet);
+      expect(await scanDamaged(packet, 'L', share)).toBeUndefined();
+    }
+  });
 
   it.each([200, 900, 1500, 2900])('transfers a file with %i-byte blocks', async (blockSize) => {
     const original = bytes(6000, 3);

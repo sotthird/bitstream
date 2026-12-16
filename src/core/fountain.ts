@@ -1,3 +1,5 @@
+import { fountainPackets } from './rust';
+
 /**
  * Fountain code: the file is split into blocks, the blocks into groups of at most
  * GROUP_MAX, and packets are dealt round-robin across the groups. Each group first
@@ -21,7 +23,7 @@ function groupSize({ blocks, groups }: Layout, g: number): number {
   return Math.floor(blocks / groups) + (g < blocks % groups ? 1 : 0);
 }
 
-/** Which blocks of a group a packet mixes, as a bitmask of k bits. */
+/** Which blocks of a group a packet mixes, as a bitmask of k bits. Must match the Rust. */
 function coefficients(seq: number, k: number, esi: number): Uint32Array {
   const mask = new Uint32Array(Math.ceil(k / 32));
   if (esi < k) {
@@ -49,29 +51,12 @@ function xorInto(target: Uint8Array | Uint32Array, source: Uint8Array | Uint32Ar
 const hasBit = (mask: Uint32Array, i: number) => (mask[i >>> 5]! & (1 << (i & 31))) !== 0;
 
 export class Encoder {
-  private readonly layout: Layout;
-
-  constructor(
-    private readonly data: Uint8Array,
-    readonly blockSize: number,
-  ) {
-    this.layout = layout(data.length, blockSize);
-  }
-
   /** The payload of packet number seq (0, 1, 2, ...). Always blockSize bytes. */
-  packet(seq: number): Uint8Array {
-    const g = seq % this.layout.groups;
-    const k = groupSize(this.layout, g);
-    const mask = coefficients(seq, k, Math.floor(seq / this.layout.groups));
-    const out = new Uint8Array(this.blockSize);
-    for (let i = 0; i < k; i++) {
-      if (!hasBit(mask, i)) continue;
-      const start = (g + i * this.layout.groups) * this.blockSize;
-      // A short last block counts as zero padded.
-      const block = this.data.subarray(start, start + this.blockSize);
-      for (let b = 0; b < block.length; b++) out[b]! ^= block[b]!;
-    }
-    return out;
+  readonly packet: (seq: number) => Uint8Array;
+
+  /** Needs loadRust() to have finished: the packets are made in rust/src/fountain.rs. */
+  constructor(data: Uint8Array, blockSize: number) {
+    this.packet = fountainPackets(data, blockSize);
   }
 }
 

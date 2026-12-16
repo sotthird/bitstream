@@ -28,3 +28,25 @@ export function keepAwake(wanted: () => boolean): () => void {
   document.addEventListener('visibilitychange', safely);
   return safely;
 }
+
+const isCheckbox = (control: Element): control is HTMLInputElement =>
+  control instanceof HTMLInputElement && control.type === 'checkbox';
+
+/** Restores a setting from the last visit and saves it whenever it changes. */
+export function remember(control: HTMLSelectElement | HTMLInputElement, key: string): void {
+  const name = `bitstream.${key}`;
+  // Storage can be unavailable (private browsing, blocked); settings then just reset.
+  try {
+    const saved = localStorage.getItem(name);
+    const known = !(control instanceof HTMLSelectElement) || [...control.options].some((o) => o.value === saved);
+    if (saved !== null && known) {
+      if (isCheckbox(control)) control.checked = saved === 'true';
+      else control.value = saved;
+    }
+  } catch {}
+  control.addEventListener('change', () => {
+    try {
+      localStorage.setItem(name, isCheckbox(control) ? String(control.checked) : control.value);
+    } catch {}
+  });
+}

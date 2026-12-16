@@ -4,28 +4,60 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef2ff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1530">
   <title>Receive · Bitstream</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='7' fill='none' stroke='%232f5bff' stroke-width='5'/%3E%3Crect x='11' y='11' width='10' height='10' rx='2.5' fill='%23ffb81f'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/ui/style.css">
 </head>
 <body>
-  <main>
-    <h1><a href="./">Bitstream</a> · Receive</h1>
-    <label id="cameraChoice">Camera
-      <select id="camera">
-        <option value="1920x1080x60">1080p, 60 fps if possible</option>
-        <option value="1280x720x60" selected>720p, 60 fps</option>
-        <option value="1920x1080x30">1080p, 30 fps</option>
-      </select>
-    </label>
-    <button id="start">Start camera</button>
+  <main class="receive-page">
+    <header class="top">
+      <a class="brand" href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="7" fill="none" stroke="var(--blue)" stroke-width="5"/><rect x="11" y="11" width="10" height="10" rx="2.5" fill="var(--sun)"/></svg>Bitstream</a>
+    </header>
+
     <div id="viewfinder" class="viewfinder" hidden>
       <video id="video" playsinline muted autoplay></video>
     </div>
+    <div id="done" class="done" hidden>
+      <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="var(--green)"/><path d="M14 25l7 7 14-15" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
     <progress id="progress" max="1" value="0" hidden></progress>
-    <p id="status" role="status">Point the camera at the codes on the sending screen.</p>
-    <p id="details" class="hint"></p>
-    <button id="save" hidden>Save file</button>
+    <p id="status" class="status" role="status">Point your camera at the codes on your computer.</p>
+
+    <div id="note" class="note" hidden>
+      <pre id="noteText"></pre>
+      <div class="toolbar">
+        <button id="copy" class="primary">Copy</button>
+        <a id="open" class="button" target="_blank" rel="noopener noreferrer">Open link</a>
+      </div>
+    </div>
+    <dialog id="prompt" aria-labelledby="promptTitle">
+      <h2 id="promptTitle">Text received</h2>
+      <pre id="promptText"></pre>
+      <form method="dialog" class="toolbar">
+        <button id="promptCopy" type="button" class="primary">Copy to clipboard</button>
+        <button>Close</button>
+      </form>
+    </dialog>
+    <button id="save" class="primary big" hidden>Save file</button>
+    <button id="start" class="primary big">Start camera</button>
     <button id="again" hidden>Receive another</button>
+
+    <details id="cameraChoice">
+      <summary>Camera settings</summary>
+      <label>Picture
+        <select id="camera">
+          <option value="1920x1080x60" selected>1080p (easiest to aim)</option>
+          <option value="1280x720x60">720p, 60 fps (hold closer)</option>
+          <option value="1920x1080x30">1080p, 30 fps</option>
+        </select>
+      </label>
+    </details>
+    <details id="tech" hidden>
+      <summary>Technical details</summary>
+      <p id="details" class="hint"></p>
+    </details>
   </main>
   <script type="module" src="./src/ui/receive.ts"></script>
 </body>

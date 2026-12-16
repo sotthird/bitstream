@@ -2,11 +2,20 @@ import { Decoder, Encoder } from './fountain';
 import { pack, sha256, unpack, type ReceivedFile } from './container';
 import { readPacket, writePacket } from './packet';
 import { LinkStats } from './stats';
+import { loadRust } from './rust';
 
 /** Sender side: a file becomes an endless numbered stream of packets. */
-export async function createSender(name: string, type: string, bytes: Uint8Array, blockSize: number) {
+export async function createSender(
+  name: string,
+  type: string,
+  bytes: Uint8Array,
+  /** Fixed, or chosen from the length of the package once it is known. */
+  size: number | ((packedLength: number) => number),
+) {
   const data = await pack(name, type, bytes);
+  const blockSize = typeof size === 'number' ? size : size(data.length);
   const session = parseInt((await sha256(data)).slice(0, 8), 16);
+  await loadRust();
   const encoder = new Encoder(data, blockSize);
   return {
     packedLength: data.length,
@@ -48,6 +57,11 @@ export class Receiver {
 
   get totalLen(): number {
     return this.decoder?.totalLen ?? 0;
+  }
+
+  /** After a pause: keep the blocks, but do not count the gap as missed codes. */
+  resume(): void {
+    this.stats = new LinkStats();
   }
 
   file(): Promise<ReceivedFile> {

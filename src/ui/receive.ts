@@ -1,4 +1,5 @@
-import { $, formatSize, formatTime, keepAwake } from './common';
+import { $, formatSize, formatTime, keepAwake, remember } from './common';
+import { NOTE_TYPE, noteLink } from '../core/note';
 import type { ScanReply } from './scan.worker';
 import { Receiver } from '../core/session';
 import type { ReceivedFile } from '../core/container';
@@ -12,6 +13,12 @@ const againButton = $<HTMLButtonElement>('again');
 const canvas = document.createElement('canvas');
 const details = $('details');
 const camera = $<HTMLSelectElement>('camera');
+const note = $('note');
+const noteText = $('noteText');
+const copyButton = $<HTMLButtonElement>('copy');
+const prompt = $<HTMLDialogElement>('prompt');
+const openLink = $<HTMLAnchorElement>('open');
+remember(camera, 'camera');
 
 /** One scanner per spare core, so frames are read in parallel. */
 const SCANNERS = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
@@ -27,7 +34,7 @@ let startedProgress = 0;
 let tally = newTally();
 
 function newTally() {
-  return { since: performance.now(), frames: 0, skipped: 0, scans: 0, codes: [0, 0, 0] };
+  return { since: performance.now(), from: receiver.progress, frames: 0, skipped: 0, scans: 0, rescued: 0, codes: [0, 0, 0] };
 }
 
 /** "59 fps camera at 1920×1080 · ..." */
@@ -43,6 +50,7 @@ function measurements(): string {
     `${Math.round(tally.scans / seconds)} scans/s`,
     `${percent(tally.skipped / Math.max(1, tally.frames))} of frames skipped`,
     `codes caught ${percent(stats.caught)}${sides}`,
+    `${tally.rescued} read on the second try`,
     `${stats.readsPerCode.toFixed(1)} reads per code`,
     `scans with 0/1/2 codes ${percent(none! / tally.scans)}/${percent(one! / tally.scans)}/${percent(two! / tally.scans)}`,
   ].join(' · ');
@@ -62,15 +70,41 @@ function stop(): void {
 
 function fail(message: string): void {
   stop();
-  status.textContent = message;
-  progress.hidden = true;
+  if (receiver.complete) receiver.reset(); // the rebuilt file was damaged: start over
+  // Blocks already received are kept for the next start.
+  const done = Math.floor(receiver.progress * 100);
+  status.textContent = done ? `${message} ${done}% is safe.` : message;
+  progress.hidden = !done;
+  startButton.textContent = done ? 'Carry on receiving' : 'Start camera';
   startButton.hidden = false;
+}
+
+function showNote({ bytes }: ReceivedFile): void {
+  const text = new TextDecoder().decode(bytes);
+  noteText.textContent = text;
+  copyButton.textContent = 'Copy';
+  const address = noteLink(text);
+  openLink.hidden = !address;
+  if (address) openLink.href = address;
+  note.hidden = false;
+  status.textContent = 'Got your text.';
+  $('promptText').textContent = text;
+  $('promptCopy').textContent = 'Copy to clipboard';
+  prompt.showModal();
+}
+
+/** The measurements, tucked away for when a transfer is slow. */
+function report(text: string): void {
+  details.textContent = text;
+  $('tech').hidden = !text;
 }
 
 async function finish(): Promise<void> {
   // Before the camera stops: the figures describe the transfer just done.
   const seconds = (performance.now() - tally.since) / 1000;
-  const summary = `${formatSize(Math.round(receiver.totalLen / seconds))}/s on average over ${formatTime(seconds)} · ${measurements()}`;
+  // Too short to measure: a note or a tiny file arrives in a single scan.
+  const summary =
+    seconds < 1 ? '' : `${formatSize(Math.round(((1 - tally.from) * receiver.totalLen) / seconds))}/s on average over ${formatTime(seconds)} · ${measurements()}`;
   stop();
   progress.value = 1;
   status.textContent = 'Rebuilding the file…';
@@ -79,9 +113,14 @@ async function finish(): Promise<void> {
   } catch (error) {
     return fail((error as Error).message);
   }
-  status.textContent = `Received ${received.name} (${formatSize(received.bytes.length)}), fingerprint checked.`;
-  details.textContent = summary;
-  saveButton.hidden = false;
+  report(summary);
+  progress.hidden = true;
+  $('done').hidden = false;
+  if (received.type === NOTE_TYPE) showNote(received);
+  else {
+    status.textContent = `Got it! ${received.name} (${formatSize(received.bytes.length)}) arrived complete.`;
+    saveButton.hidden = false;
+  }
   againButton.hidden = false;
 }
 
@@ -100,6 +139,7 @@ function onScan(worker: Worker, reply: ScanReply): void {
   }
   if (!receiver.totalLen) return;
   tally.scans++;
+  if (reply.rescued) tally.rescued++;
   tally.codes[Math.min(2, reply.codes.length)]!++;
   if (receiver.complete) return void finish();
 
@@ -111,11 +151,12 @@ function onScan(worker: Worker, reply: ScanReply): void {
   }
   const seconds = (now - startedAt) / 1000;
   const rate = seconds > 1 ? ((receiver.progress - startedProgress) * receiver.totalLen) / seconds : 0;
-  const left = rate > 0 ? ` · ${formatSize(Math.round(rate))}/s · ${formatTime(((1 - receiver.progress) * receiver.totalLen) / rate)} left` : '';
-  status.textContent =
-    `${Math.floor(receiver.progress * 100)}% of ${formatSize(receiver.totalLen)}${left}` +
-    `${found ? '' : ' · looking for a code…'}`;
-  details.textContent = measurements();
+  const left =
+    rate > 0 ? `, about ${formatTime(((1 - receiver.progress) * receiver.totalLen) / rate)} left at ${formatSize(Math.round(rate))}/s` : '';
+  status.textContent = found
+    ? `${Math.floor(receiver.progress * 100)}% done${left}`
+    : `${Math.floor(receiver.progress * 100)}% done. Point back at the codes.`;
+  report(measurements());
 }
 
 /** Hand each new camera frame to a free scanner; skip it if all are busy. */
@@ -152,7 +193,8 @@ function nextFrame(): void {
 async function start(): Promise<void> {
   startButton.hidden = true;
   $('cameraChoice').hidden = true;
-  details.textContent = '';
+  report('');
+  $('done').hidden = true;
   status.textContent = 'Starting camera…';
   const [width, height, frameRate] = camera.value.split('x').map(Number);
   try {
@@ -179,10 +221,12 @@ async function start(): Promise<void> {
     return worker;
   });
   idle = [...workers];
-  receiver.reset();
+  // iOS ends the camera for calls and the like.
+  stream.getVideoTracks()[0]!.onended = () => fail('The camera stopped.');
+  receiver.resume();
   tally = newTally();
   startedAt = 0;
-  status.textContent = 'Point the camera at the codes. Hold the phone sideways if there are two.';
+  status.textContent = 'Point at the codes on your computer. Turn your phone sideways if there are two.';
   awake();
   nextFrame();
 }
@@ -208,9 +252,38 @@ async function save(): Promise<void> {
 
 startButton.addEventListener('click', () => void start());
 saveButton.addEventListener('click', () => void save());
+/** iOS only lets a page write the clipboard in answer to a tap. */
+async function copyNote(): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(noteText.textContent ?? '');
+    copyButton.textContent = 'Copied';
+    return true;
+  } catch {
+    copyButton.textContent = 'Select the text to copy it';
+    return false;
+  }
+}
+copyButton.addEventListener('click', () => void copyNote());
+$('promptCopy').addEventListener('click', () => {
+  // Stay open on failure: the text is right there to select.
+  void copyNote().then((copied) => {
+    if (copied) prompt.close();
+    else $('promptCopy').textContent = 'Could not copy: select the text';
+  });
+});
+// Coming back to the page can leave the picture frozen.
+document.addEventListener('visibilitychange', () => {
+  if (stream && document.visibilityState === 'visible') void video.play().catch(() => {});
+});
 againButton.addEventListener('click', () => {
   received = null;
+  receiver.reset();
+  startButton.textContent = 'Start camera';
   saveButton.hidden = againButton.hidden = true;
+  note.hidden = true;
+  noteText.textContent = '';
+  $('done').hidden = true;
+  report('');
   progress.hidden = true;
   progress.value = 0;
   void start();
