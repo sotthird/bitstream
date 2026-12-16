@@ -2,6 +2,7 @@ import { $, formatSize, formatTime, keepAwake, remember } from './common';
 import { NOTE_TYPE, noteLink } from '../core/note';
 import type { ScanReply } from './scan.worker';
 import { Receiver } from '../core/session';
+import { loadRust } from '../core/rust';
 import type { ReceivedFile } from '../core/container';
 
 declare const __SAVE_STATS__: boolean;
@@ -108,6 +109,7 @@ function metrics() {
   const { stats } = receiver;
   const scans = Math.max(1, tally.scans);
   return {
+    route: 'qr',
     packageBytes: receiver.totalLen,
     seconds,
     bytesPerSecond: ((1 - tally.from) * receiver.totalLen) / seconds,
@@ -135,7 +137,7 @@ function metrics() {
 }
 
 /** Sends them to the computer. Says so on the page if that fails; the file is fine. */
-async function saveMetrics(entry: ReturnType<typeof metrics>): Promise<void> {
+async function saveMetrics(entry: ReturnType<typeof metrics> & { ok: boolean; fileKind?: string; fileBytes?: number }): Promise<void> {
   try {
     const reply = await fetch(new URL('stats', location.href), { method: 'POST', body: JSON.stringify(entry) });
     if (!reply.ok) throw new Error(String(reply.status));
@@ -158,10 +160,15 @@ async function finish(): Promise<void> {
   try {
     received = await receiver.file();
   } catch (error) {
+    if (__SAVE_STATS__) void saveMetrics({ ...entry, ok: false });
     return fail((error as Error).message);
   }
   report(summary);
-  if (__SAVE_STATS__) void saveMetrics(entry);
+  if (__SAVE_STATS__) {
+    // The type of file, not its name.
+    const extension = /\.([a-z0-9]{1,8})$/i.exec(received.name)?.[1]?.toLowerCase() ?? '';
+    void saveMetrics({ ...entry, ok: true, fileKind: extension, fileBytes: received.bytes.length });
+  }
   progress.hidden = true;
   $('done').hidden = false;
   if (received.type === NOTE_TYPE) showNote(received);
@@ -256,6 +263,7 @@ async function start(): Promise<void> {
   status.textContent = 'Starting camera…';
   const [width, height, frameRate] = camera.value.split('x').map(Number);
   try {
+    await loadRust(); // reads the packets
     if (!navigator.mediaDevices) throw new Error('The camera needs a secure (https) address.');
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,

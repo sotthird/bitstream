@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { Decoder, Encoder } from '../src/core/fountain';
-import { loadBrotli, pack, unpack } from '../src/core/container';
+import { pack, unpack } from '../src/core/container';
 import { readPacket, writePacket } from '../src/core/packet';
 import { eccFor, qrModules, type EccLevel } from '../src/core/qr';
 import { noteLink } from '../src/core/note';
@@ -97,8 +97,6 @@ describe('packet', () => {
   });
 });
 
-// In the browser the module fetches its own .wasm; here it is handed over.
-await loadBrotli(readFileSync(createRequire(import.meta.url).resolve('brotli-wasm').replace('index.node.js', 'pkg.web/brotli_wasm_bg.wasm')));
 
 describe('link measurements', () => {
   it('works out what was missed from the packet numbers', () => {

@@ -94,10 +94,15 @@ access.
 
 ## Transfer statistics
 
-When the site is served from your computer (`npm run phone` or `npm run dev`), the phone sends
-its measurements there after each successful transfer, and they are added to
-`stats/transfers.jsonl`, one line each. They describe the transfer, camera and device, not the
-file beyond its size. A hosted build sends nothing.
+When your computer serves the site, every transfer adds a line to `stats/transfers.jsonl`:
+
+- **QR codes** (`npm run phone` or `npm run dev`): the phone reports each file it finishes, with
+  camera and reading measurements. A transfer that is abandoned part way is not recorded.
+- **Wi-Fi** (`npm run phone`): the server records each upload and download, including failed
+  ones, with size, duration, speed and device.
+
+File names and contents are not recorded, only the type of file and its size. A hosted build
+records nothing.
 
 ## Offline use
 
@@ -180,8 +185,9 @@ The Receive page also reports diagnostic figures under **Technical details**:
 
 | Path | Contents |
 |---|---|
-| `src/core/` | File packaging, fountain code, packet format and statistics |
-| `rust/` | QR encoding and fountain packet generation, compiled to `src/core/bitstream_core.wasm`, and PNG optimisation (`rust/png/`), compiled to `src/core/bitstream_png.wasm`; both are checked in |
+| `src/core/` | Wrappers around the Rust core, settings and statistics |
+| `rust/` | The core: packaging, compression, integrity check, packets, fountain code and QR encoding, compiled to `src/core/bitstream_core.wasm`; PNG optimisation is in `rust/png/`. Both `.wasm` files are checked in |
+| `server/` | The Wi-Fi shelf, run by the local server |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
 | `index.html`, `send.html`, `receive.html` | Application pages |

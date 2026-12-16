@@ -1,6 +1,9 @@
-//! Sender half of the fountain code. Packets must be identical to those of
-//! what the decoder in
-//! `src/core/fountain.ts` expects.
+//! Fountain code: the file is split into blocks, the blocks into groups of at most
+//! GROUP_MAX, and packets are dealt round-robin across the groups. Each group first
+//! sends its own blocks unchanged, then random XOR mixes of them. A group of k
+//! blocks is recovered from any set of packets of rank k (about k + 2 of them).
+
+use std::collections::HashSet;
 
 const GROUP_MAX: usize = 256;
 
@@ -49,9 +52,146 @@ pub fn packet(data: &[u8], seq: u32, out: &mut [u8]) {
     }
 }
 
+/// A packet after elimination: which blocks it mixes, and the mix.
+struct Row {
+    mask: Vec<u32>,
+    data: Vec<u8>,
+}
+
+fn has_bit(mask: &[u32], i: usize) -> bool {
+    mask[i / 32] & (1 << (i % 32)) != 0
+}
+
+fn xor_into<T: Copy + std::ops::BitXorAssign>(target: &mut [T], source: &[T]) {
+    for (to, from) in target.iter_mut().zip(source) {
+        *to ^= *from;
+    }
+}
+
+/// Incremental Gaussian elimination over GF(2) for one group.
+struct Group {
+    /// pivots[i], when set, is a row whose lowest set bit is i.
+    pivots: Vec<Option<Row>>,
+    rank: usize,
+}
+
+impl Group {
+    fn add(&mut self, mut row: Row) -> bool {
+        for i in 0..self.pivots.len() {
+            if !has_bit(&row.mask, i) {
+                continue;
+            }
+            match &self.pivots[i] {
+                Some(pivot) => {
+                    xor_into(&mut row.mask, &pivot.mask);
+                    xor_into(&mut row.data, &pivot.data);
+                }
+                None => {
+                    self.pivots[i] = Some(row);
+                    self.rank += 1;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Once the rank is full, back-substitutes so that pivots[i].data is block i.
+    fn solve(&mut self) {
+        for i in (0..self.pivots.len()).rev() {
+            let (head, tail) = self.pivots.split_at_mut(i + 1);
+            let row = head[i].as_mut().expect("full rank");
+            for (j, other) in (i + 1..).zip(tail.iter()) {
+                if has_bit(&row.mask, j) {
+                    xor_into(&mut row.data, &other.as_ref().expect("full rank").data);
+                }
+            }
+        }
+    }
+}
+
+pub struct Decoder {
+    total_len: usize,
+    block_size: usize,
+    blocks: usize,
+    groups: Vec<Group>,
+    seen: HashSet<u32>,
+    rank: usize,
+}
+
+impl Decoder {
+    /// `block_size` must not be 0.
+    pub fn new(total_len: usize, block_size: usize) -> Self {
+        let blocks = total_len.div_ceil(block_size).max(1);
+        let count = blocks.div_ceil(GROUP_MAX);
+        let groups = (0..count)
+            .map(|g| {
+                let k = blocks / count + usize::from(g < blocks % count);
+                Group { pivots: (0..k).map(|_| None).collect(), rank: 0 }
+            })
+            .collect();
+        Self { total_len, block_size, blocks, groups, seen: HashSet::new(), rank: 0 }
+    }
+
+    /// True if the packet told us something new.
+    pub fn add(&mut self, seq: u32, payload: &[u8]) -> bool {
+        if payload.len() != self.block_size || !self.seen.insert(seq) {
+            return false;
+        }
+        let count = self.groups.len();
+        let group = &mut self.groups[seq as usize % count];
+        let k = group.pivots.len();
+        if group.rank == k {
+            return false;
+        }
+        let mask = coefficients(seq, k, seq as usize / count);
+        let useful = group.add(Row { mask, data: payload.to_vec() });
+        self.rank += usize::from(useful);
+        useful
+    }
+
+    pub fn rank(&self) -> usize {
+        self.rank
+    }
+
+    pub fn blocks(&self) -> usize {
+        self.blocks
+    }
+
+    /// The package, once every block is in.
+    pub fn result(&mut self) -> Option<Vec<u8>> {
+        if self.rank != self.blocks {
+            return None;
+        }
+        let mut out = vec![0; self.blocks * self.block_size];
+        let count = self.groups.len();
+        for (g, group) in self.groups.iter_mut().enumerate() {
+            group.solve();
+            for (i, row) in group.pivots.iter().enumerate() {
+                let start = (g + i * count) * self.block_size;
+                out[start..start + self.block_size].copy_from_slice(&row.as_ref().expect("full rank").data);
+            }
+        }
+        out.truncate(self.total_len);
+        Some(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuilds_from_mixed_packets_with_losses() {
+        let data: Vec<u8> = (0..60_000u32).map(|i| (i * 31 + i / 7) as u8).collect();
+        let mut decoder = Decoder::new(data.len(), 100);
+        let mut out = [0u8; 100];
+        for seq in (0..5000).filter(|seq| seq % 5 != 0) {
+            packet(&data, seq, &mut out);
+            decoder.add(seq, &out);
+        }
+        assert_eq!(decoder.result(), Some(data));
+    }
 
     #[test]
     fn first_packets_are_the_blocks_themselves() {
