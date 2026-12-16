@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef2ff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1530">
+  <title>Wi-Fi · Bitstream</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='7' fill='none' stroke='%232f5bff' stroke-width='5'/%3E%3Crect x='11' y='11' width='10' height='10' rx='2.5' fill='%23ffb81f'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./src/ui/style.css">
+</head>
+<body>
+  <main class="receive-page">
+    <header class="top">
+      <a class="brand" href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="7" fill="none" stroke="var(--blue)" stroke-width="5"/><rect x="11" y="11" width="10" height="10" rx="2.5" fill="var(--sun)"/></svg>Bitstream</a>
+    </header>
+
+    <p id="status" class="status" role="status">Connecting…</p>
+
+    <div id="shelf" class="shelf" hidden>
+      <section id="phoneCard" class="card" hidden>
+        <h2>Connect your iPhone</h2>
+        <p>Point the Camera app at the code, then tap the link. <a id="link"></a></p>
+        <canvas id="code"></canvas>
+      </section>
+
+      <section class="card">
+        <h2>Add files</h2>
+        <label class="drop">
+          <input id="file" type="file" class="visually-hidden" multiple>
+          <strong>Choose files</strong>
+          <span>sent over Wi-Fi as they are</span>
+        </label>
+        <progress id="progress" max="1" value="0" hidden></progress>
+        <p id="uploadInfo" class="hint" role="status"></p>
+      </section>
+
+      <section class="card">
+        <h2>Shared files</h2>
+        <p id="empty" class="hint">Nothing here yet.</p>
+        <ul id="files" class="files"></ul>
+        <p class="hint">They are kept in the <code>shared</code> folder on the computer until you delete them there.</p>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="./src/ui/wifi.ts"></script>
+</body>
+</html>

@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
+import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defineConfig, type Connect, type Plugin } from 'vite';
+import { wifiHandler } from './server/wifi.ts';
 
 /** Writes sw.js listing every built file, so both pages work offline once visited. */
 function offline(): Plugin {
@@ -62,6 +65,19 @@ function saveStats(): Plugin {
   };
 }
 
+/** The shared shelf behind the Wi-Fi page (server/wifi.ts). */
+function wifi(): Plugin {
+  return {
+    name: 'wifi',
+    configurePreviewServer(server) {
+      const handle = wifiHandler(fileURLToPath(new URL('./shared/', import.meta.url)));
+      server.middlewares.use('/api/wifi', (request, response) => void handle(request, response));
+      // Node gives a request five minutes; a large file over a weak signal takes longer.
+      (server.httpServer as Server).requestTimeout = 60 * 60 * 1000;
+    },
+  };
+}
+
 /** This computer's address on the local network, skipping VPN and container interfaces. */
 function lanAddress(): string {
   const found = Object.entries(networkInterfaces())
@@ -77,14 +93,17 @@ export default defineConfig(({ mode, command }) => ({
     __LAN_ADDRESS__: JSON.stringify(mode === 'phone' ? lanAddress() : ''),
     // A hosted build has no server to take them.
     __SAVE_STATS__: JSON.stringify(mode === 'phone' || command === 'serve'),
+    __WIFI__: JSON.stringify(mode === 'phone'),
   },
   // Relative paths, so the site works under any folder (for example GitHub Pages).
   base: './',
   // "phone" mode serves HTTPS with a self-signed certificate: iOS needs it for the camera.
-  plugins: [offline(), saveStats(), ...(mode === 'phone' ? [basicSsl()] : [])],
+  plugins: [offline(), saveStats(), ...(mode === 'phone' ? [wifi(), basicSsl()] : [])],
+  // The development server can read the project folder; keep what was shared out of it.
+  server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/shared/**'] } },
   worker: { format: 'es' },
   build: {
     target: 'es2022',
-    rollupOptions: { input: ['index.html', 'send.html', 'receive.html'] },
+    rollupOptions: { input: ['index.html', 'send.html', 'receive.html', 'wifi.html'] },
   },
 }));

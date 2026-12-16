@@ -2,6 +2,7 @@ import { $, formatSize, formatTime, keepAwake, remember } from './common';
 import { NOTE_TYPE, noteLink } from '../core/note';
 import type { ScanReply } from './scan.worker';
 import { Receiver } from '../core/session';
+import { loadRust } from '../core/rust';
 import type { ReceivedFile } from '../core/container';
 
 declare const __SAVE_STATS__: boolean;
@@ -256,6 +257,7 @@ async function start(): Promise<void> {
   status.textContent = 'Starting camera…';
   const [width, height, frameRate] = camera.value.split('x').map(Number);
   try {
+    await loadRust(); // reads the packets
     if (!navigator.mediaDevices) throw new Error('The camera needs a secure (https) address.');
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,

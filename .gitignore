@@ -3,3 +3,4 @@ dist/
 rust/target/
 rust/*/target/
 stats/
+shared/

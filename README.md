@@ -99,6 +99,20 @@ its measurements there after each successful transfer, and they are added to
 `stats/transfers.jsonl`, one line each. They describe the transfer, camera and device, not the
 file beyond its size. A hosted build sends nothing.
 
+## Sharing over Wi-Fi
+
+For large files, when both devices are on the same network, `npm run phone` also provides a
+shared shelf that works in both directions.
+
+1. On the computer, open the `Local:` address and select **Share files over Wi-Fi**.
+2. Scan the code on that page with the iPhone.
+3. Add files on either device and download them on the other.
+
+Files travel unchanged over HTTPS and are kept in `shared/` in the project until you delete
+them. The link carries a key that changes each time the server starts; anyone who has it can
+read and add files, so do not pass it on. The limit is 2 GB per file. A hosted build does not
+include this.
+
 ## Offline use
 
 A network is needed only to load the Receive page. To remove that requirement:
@@ -180,8 +194,9 @@ The Receive page also reports diagnostic figures under **Technical details**:
 
 | Path | Contents |
 |---|---|
-| `src/core/` | File packaging, fountain code, packet format and statistics |
-| `rust/` | QR encoding and fountain packet generation, compiled to `src/core/bitstream_core.wasm`, and PNG optimisation (`rust/png/`), compiled to `src/core/bitstream_png.wasm`; both are checked in |
+| `src/core/` | Wrappers around the Rust core, settings and statistics |
+| `rust/` | The core: packaging, compression, integrity check, packets, fountain code and QR encoding, compiled to `src/core/bitstream_core.wasm`; PNG optimisation is in `rust/png/`. Both `.wasm` files are checked in |
+| `server/` | The Wi-Fi shelf, run by the local server |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
 | `index.html`, `send.html`, `receive.html` | Application pages |
