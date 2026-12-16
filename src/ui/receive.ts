@@ -63,6 +63,7 @@ const awake = keepAwake(() => stream !== null);
 function stop(): void {
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
+  cancelFrame();
   workers.forEach((w) => w.terminate());
   workers = idle = [];
   $('viewfinder').hidden = true;
@@ -233,9 +234,18 @@ function capture(): void {
   nextFrame();
 }
 
+/** The request for the next frame that has not been answered yet. */
+let frameRequest = 0;
+
 function nextFrame(): void {
-  if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(capture);
-  else requestAnimationFrame(capture);
+  if ('requestVideoFrameCallback' in video) frameRequest = video.requestVideoFrameCallback(capture);
+  else frameRequest = requestAnimationFrame(capture);
+}
+
+/** A request left waiting when the camera stops would start a second loop with the next one. */
+function cancelFrame(): void {
+  if ('cancelVideoFrameCallback' in video) video.cancelVideoFrameCallback(frameRequest);
+  else cancelAnimationFrame(frameRequest);
 }
 
 async function start(): Promise<void> {
