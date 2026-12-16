@@ -846,7 +846,7 @@ fn format_confirm_prompt(ask: Option<&AskRequest>, french: bool) -> (String, Str
     (title, body)
 }
 
-/// Added for Bitstream: ask through files that its Wi-Fi page reads and answers.
+/// Added for Bitstream: ask through files that its AirDrop page reads and answers.
 /// Writes `request.json` into `dir` and waits for `answer` to hold "<id> accept".
 /// Anything else, or no answer in time, declines.
 fn ask_by_file(dir: &Path, ask: Option<&AskRequest>, wait: Duration) -> io::Result<bool> {

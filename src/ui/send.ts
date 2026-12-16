@@ -5,6 +5,8 @@ import { createSender } from '../core/session';
 import { autoSettings, type Settings } from '../core/settings';
 import { $, formatSize, formatTime, keepAwake, remember } from './common';
 import { shrink } from './shrink';
+import { arrive } from './morph';
+import { enter, placeIcons, pressable } from './effects';
 
 const canvas = $<HTMLCanvasElement>('canvas');
 const stage = $('stage');
@@ -18,6 +20,8 @@ const linkHint = $('linkHint');
 const text = $<HTMLTextAreaElement>('text');
 const auto = $<HTMLInputElement>('auto');
 const original = $<HTMLInputElement>('original');
+pressable();
+placeIcons();
 remember(auto, 'auto');
 remember(original, 'original');
 remember(count, 'count');
@@ -36,9 +40,17 @@ function receiveUrl(): URL | null {
   return url;
 }
 const link = receiveUrl();
+/** Set when the home page's picture is on its way to becoming the link's code. */
+let settle = link ? arrive() : null;
+if (!link) {
+  document.getElementById('morph-layer')?.remove();
+  document.documentElement.classList.remove('arriving');
+}
 
 type Sender = Awaited<ReturnType<typeof createSender>>;
 let file: File | null = null;
+/** A file just chosen is sent without being asked; a change of settings is not a new choice. */
+let startWhenReady = false;
 /** The smaller copy of the chosen file, made once; null if there is none worth sending. */
 let smaller: Promise<File | null> | null = null;
 /** Bytes in what is being sent: the chosen file or its smaller copy. */
@@ -79,7 +91,11 @@ const encoders = Array.from({ length: Math.min(4, Math.max(2, navigator.hardware
   worker.onmessage = ({ data }: MessageEvent<{ id: number; matrix: Matrix }>) => {
     const entry = queue.find((e) => e.id === data.id);
     if (entry) entry.matrix = data.matrix;
-    else if (data.id === linkId) paint([(linkMatrix = data.matrix)]);
+    else if (data.id === linkId) {
+      paint([(linkMatrix = data.matrix)]);
+      settle?.(linkMatrix, canvas);
+      settle = null;
+    }
   };
   return worker;
 });
@@ -116,7 +132,9 @@ async function load(): Promise<void> {
   const mine = ++generation;
   sender = null;
   queue = [];
+  $('drop').closest('main')!.querySelector<HTMLElement>('.go-card')!.hidden = false;
   info.textContent = 'Preparing…';
+  toggle.disabled = true;
   try {
     const chosen = file;
     if (chosen.size > MAX_TOTAL_LEN) throw new Error(`Files over ${formatSize(MAX_TOTAL_LEN)} are not supported`);
@@ -132,12 +150,14 @@ async function load(): Promise<void> {
     sendingSize = payload.size;
     seq = 0;
     restart();
-    toggle.hidden = false;
+    toggle.disabled = false;
     describe();
+    enter($('info'));
+    if (startWhenReady && !sending) show(true);
+    startWhenReady = false;
     awake();
   } catch (error) {
     info.textContent = (error as Error).message;
-    toggle.hidden = true;
     show(false);
   }
 }
@@ -240,6 +260,7 @@ function choose(chosen: File | undefined): void {
   if (!chosen) return;
   file = chosen;
   smaller = null;
+  startWhenReady = true;
   void load();
 }
 
@@ -306,9 +327,7 @@ auto.addEventListener('change', () => {
 });
 $('manual').hidden = auto.checked;
 
-if (link) {
-  $<HTMLAnchorElement>('link').href = $('link').textContent = link.href;
-} else {
+if (!link) {
   linkHint.textContent = 'No network address for the phone: open this page by your computer’s network address instead of localhost.';
 }
 show(false);

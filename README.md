@@ -154,7 +154,7 @@ The Receive page also reports diagnostic figures under **Technical details**:
 ## AirDrop (Linux, experimental)
 
 The computer can receive from an iPhone by AirDrop. Files go to `shared/`, so they appear on
-the Wi-Fi page.
+the AirDrop and Wi-Fi pages.
 
 ```bash
 npm run build:airdrop      # needs Rust
@@ -162,9 +162,8 @@ sudo airdrop/install.sh    # once, and again after a rebuild or moving the folde
 npm run phone
 ```
 
-On the computer, open the Wi-Fi page at its localhost address and press **Receive by
-AirDrop**. On the iPhone, set AirDrop to **Everyone**, share, and pick **Bitstream**. Then press
-**Accept** on the Wi-Fi page within 35 seconds.
+On the computer, open the AirDrop page at its localhost address (`/airdrop.html`) and press and hold **Hold to start receiving**. On the iPhone, set AirDrop to **Everyone**, share, and pick **Bitstream**. Then press
+**Accept** on that page within 35 seconds.
 
 - The computer **leaves Wi-Fi** for up to three minutes, then reconnects. If it does not:
   `sudo bash airdrop/giveback.sh`.
@@ -213,7 +212,7 @@ AirDrop**. On the iPhone, set AirDrop to **Everyone**, share, and pick **Bitstre
 | `airdrop/` | The AirDrop receiver and its service; see [its notice](airdrop/NOTICE.md) |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
-| `index.html`, `send.html`, `receive.html` | Application pages |
+| `index.html`, `send.html`, `receive.html`, `wifi.html`, `airdrop.html` | Application pages |
 | `vite.config.ts` | Build, offline support and phone mode |
 
 ## License

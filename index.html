@@ -4,29 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef2ff">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1530">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#2430d9">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0d4a">
   <title>Bitstream</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='7' fill='none' stroke='%232f5bff' stroke-width='5'/%3E%3Crect x='11' y='11' width='10' height='10' rx='2.5' fill='%23ffb81f'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%232430d9'/%3E%3Cpath fill='%23ffd60a' d='M5 5h22v22H5z M10 10v12h12V10z' fill-rule='evenodd'/%3E%3Cpath fill='%23fff' d='M13 13h6v6h-6z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/ui/style.css">
 </head>
 <body>
   <main class="home">
-    <a class="brand" href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="7" fill="none" stroke="var(--blue)" stroke-width="5"/><rect x="11" y="11" width="10" height="10" rx="2.5" fill="var(--sun)"/></svg>Bitstream</a>
-    <h1>Beam a file to your phone. Just point the camera.</h1>
-    <p class="lead">No cable, no pairing, no account. Your file goes from the screen to the lens.</p>
-    <div class="choices">
-      <a class="choice send" href="./send.html">
-        <strong>Send</strong>
-        <span>from this screen</span>
-      </a>
-      <a class="choice receive" href="./receive.html">
-        <strong>Receive</strong>
-        <span>with this camera</span>
-      </a>
+    <a class="brand" href="./">Bitstream</a>
+    <div class="hero">
+      <div>
+        <h1>Files, sent by light.</h1>
+        <p>Your screen shows blocks and your phone’s camera reads them. No cable, no pairing, no account.</p>
+      </div>
+      <div id="mosaic" class="mosaic" aria-hidden="true"></div>
     </div>
-    <a class="button" href="./wifi.html">Share files over Wi-Fi, both ways</a>
+    <nav class="routes" aria-label="Ways to move a file">
+      <a class="route send" href="./send.html"><span data-icon="qr"></span><span><strong>Send</strong>from this screen</span></a>
+      <a class="route light" href="./airdrop.html"><span data-icon="radar"></span><span><strong>AirDrop</strong>from an iPhone</span></a>
+      <a class="route" href="./wifi.html"><span data-icon="wifi"></span><span><strong>Wi-Fi</strong>both ways</span></a>
+      <a class="route receive" href="./receive.html"><span data-icon="camera"></span><span><strong>Receive</strong>with this camera</span></a>
+    </nav>
   </main>
-  <script type="module" src="./src/ui/offline.ts"></script>
+  <script type="module" src="./src/ui/logo.ts"></script>
+  <script type="module" src="./src/ui/home.ts"></script>
 </body>
 </html>

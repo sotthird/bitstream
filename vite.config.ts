@@ -75,7 +75,7 @@ function saveStats(): Plugin {
   };
 }
 
-/** The shared shelf behind the Wi-Fi page (server/wifi.ts), and AirDrop into it (server/airdrop.ts). */
+/** The shared shelf behind the Wi-Fi page (server/wifi.ts), and the AirDrop page that fills it (server/airdrop.ts). */
 function wifi(): Plugin {
   return {
     name: 'wifi',
@@ -119,6 +119,6 @@ export default defineConfig(({ mode, command }) => ({
   worker: { format: 'es' },
   build: {
     target: 'es2022',
-    rollupOptions: { input: ['index.html', 'send.html', 'receive.html', 'wifi.html'] },
+    rollupOptions: { input: ['index.html', 'send.html', 'receive.html', 'wifi.html', 'airdrop.html'] },
   },
 }));
