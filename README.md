@@ -28,7 +28,14 @@ Receive page on a phone and point it at the animation to receive it.
 
 ## Features
 
-- **Any file type**, transferred byte for byte.
+- **Any file type**, transferred byte for byte, except where a smaller image copy is sent.
+- **Smaller PNGs.** A PNG is repacked with [oxipng](https://github.com/shssoichiro/oxipng),
+  keeping its pixels and metadata, and the copy is sent if it is at least 5% smaller. A file that
+  takes more than 20 seconds is sent as it is.
+- **Smaller photos.** A JPEG is re-saved at quality 85 and full resolution, and the copy is sent
+  if it is at least 30% smaller. Date, camera and location are kept. Extras stored inside the
+  file, such as HDR brightness data or a motion photo's video, are not, and wide-gamut colours
+  may shift. To keep files exactly, turn on **Send the original image** under **Settings**.
 - **Text and links.** Paste into the Send page; the phone shows the text, with buttons to copy
   it or open the link.
 - **Tolerant of missed frames.** A fountain code allows codes to be received in any order.
@@ -84,6 +91,13 @@ access.
 | The phone cannot connect | Check the computer's firewall and that both devices share a network. |
 | The link code points to an old address | Restart `npm run phone`. The address is set when the site is built. |
 | Codes are not being read | Reduce the data per code, or switch to one code per frame. |
+
+## Transfer statistics
+
+When the site is served from your computer (`npm run phone` or `npm run dev`), the phone sends
+its measurements there after each successful transfer, and they are added to
+`stats/transfers.jsonl`, one line each. They describe the transfer, camera and device, not the
+file beyond its size. A hosted build sends nothing.
 
 ## Offline use
 
@@ -162,12 +176,12 @@ The Receive page also reports diagnostic figures under **Technical details**:
 | `npm test` | Core logic tests, including QR encoding and decoding |
 | `npm run typecheck` | Static type checking |
 | `npm run build` | Production build in `dist/` |
-| `npm run build:wasm` | Rebuilds the Rust code; needs Rust with the `wasm32-unknown-unknown` target |
+| `npm run build:wasm` | Rebuilds the Rust code; needs Rust with the `wasm32-unknown-unknown` target, and `clang` and `llvm` |
 
 | Path | Contents |
 |---|---|
 | `src/core/` | File packaging, fountain code, packet format and statistics |
-| `rust/` | QR encoding and fountain packet generation, compiled to `src/core/bitstream_core.wasm`, which is checked in |
+| `rust/` | QR encoding and fountain packet generation, compiled to `src/core/bitstream_core.wasm`, and PNG optimisation (`rust/png/`), compiled to `src/core/bitstream_png.wasm`; both are checked in |
 | `src/ui/` | Send and Receive pages and their background workers |
 | `test/` | Tests for `src/core/` |
 | `index.html`, `send.html`, `receive.html` | Application pages |

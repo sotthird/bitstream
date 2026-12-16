@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import basicSsl from '@vitejs/plugin-basic-ssl';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type Connect, type Plugin } from 'vite';
 
 /** Writes sw.js listing every built file, so both pages work offline once visited. */
 function offline(): Plugin {
@@ -28,6 +29,39 @@ self.addEventListener('fetch', (e) => e.respondWith(
   };
 }
 
+/**
+ * Appends the figures the phone posts after a transfer to stats/transfers.jsonl. Part of
+ * the local servers only: anyone on the network can post, so entries are small and checked.
+ */
+function saveStats(): Plugin {
+  const folder = new URL('./stats/', import.meta.url);
+  const receive: Connect.NextHandleFunction = (request, response, next) => {
+    if (request.method !== 'POST') return next();
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => {
+      body += chunk;
+      if (body.length > 10_000) request.destroy();
+    });
+    request.on('end', () => {
+      try {
+        const entry = { savedAt: new Date().toISOString(), ...JSON.parse(body) };
+        mkdirSync(folder, { recursive: true });
+        appendFileSync(new URL('transfers.jsonl', folder), JSON.stringify(entry) + '\n');
+        response.statusCode = 204;
+      } catch {
+        response.statusCode = 400;
+      }
+      response.end();
+    });
+  };
+  return {
+    name: 'save-stats',
+    configureServer: (server) => void server.middlewares.use('/stats', receive),
+    configurePreviewServer: (server) => void server.middlewares.use('/stats', receive),
+  };
+}
+
 /** This computer's address on the local network, skipping VPN and container interfaces. */
 function lanAddress(): string {
   const found = Object.entries(networkInterfaces())
@@ -37,13 +71,17 @@ function lanAddress(): string {
   return found?.address ?? '';
 }
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   // Only for local phone testing: a build for hosting must not contain a private address.
-  define: { __LAN_ADDRESS__: JSON.stringify(mode === 'phone' ? lanAddress() : '') },
+  define: {
+    __LAN_ADDRESS__: JSON.stringify(mode === 'phone' ? lanAddress() : ''),
+    // A hosted build has no server to take them.
+    __SAVE_STATS__: JSON.stringify(mode === 'phone' || command === 'serve'),
+  },
   // Relative paths, so the site works under any folder (for example GitHub Pages).
   base: './',
   // "phone" mode serves HTTPS with a self-signed certificate: iOS needs it for the camera.
-  plugins: [offline(), ...(mode === 'phone' ? [basicSsl()] : [])],
+  plugins: [offline(), saveStats(), ...(mode === 'phone' ? [basicSsl()] : [])],
   worker: { format: 'es' },
   build: {
     target: 'es2022',

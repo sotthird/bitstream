@@ -21,6 +21,11 @@ export class LinkStats {
     this.last = Math.max(this.last, seq);
   }
 
+  /** Codes the screen has shown between the first and last one read. */
+  get shown(): number {
+    return this.seen.size ? this.last - this.first + 1 : 0;
+  }
+
   /** Share of the codes shown that were read at least once, from 0 to 1. */
   get caught(): number {
     return this.seen.size ? this.seen.size / (this.last - this.first + 1) : 0;

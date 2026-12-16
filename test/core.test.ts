@@ -7,6 +7,7 @@ import { loadBrotli, pack, unpack } from '../src/core/container';
 import { readPacket, writePacket } from '../src/core/packet';
 import { eccFor, qrModules, type EccLevel } from '../src/core/qr';
 import { noteLink } from '../src/core/note';
+import { carryExif, worthSending, worthSendingPng } from '../src/core/photo';
 import { autoSettings } from '../src/core/settings';
 import { LinkStats } from '../src/core/stats';
 import { loadRust } from '../src/core/rust';
@@ -104,10 +105,56 @@ describe('link measurements', () => {
     const stats = new LinkStats();
     // Numbers 10 to 19 were shown: all five even ones read, one odd one, one repeat.
     for (const seq of [10, 12, 14, 16, 18, 19, 19]) stats.add(seq);
+    expect(stats.shown).toBe(10);
     expect(stats.caught).toBeCloseTo(0.6);
     expect(stats.caughtOn(0)).toBe(1);
     expect(stats.caughtOn(1)).toBeCloseTo(0.2);
     expect(stats.readsPerCode).toBeCloseTo(7 / 6);
+  });
+});
+
+describe('smaller photo copies', () => {
+  const segment = (marker: number, body: number[]) => [0xff, marker, 0, body.length + 2, ...body];
+  const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
+  const picture = [0xff, 0xda, 1, 2, 3, 0xff, 0xd9];
+  /** An Exif segment with the orientation "turned a quarter" and a second directory. */
+  const exif = (little: boolean) => {
+    const n = (value: number, length: number) => {
+      const bytes = Array.from({ length }, (_, i) => (value >>> (8 * i)) & 255);
+      return little ? bytes : bytes.reverse();
+    };
+    return segment(0xe1, [
+      ...text('Exif\0\0'), ...text(little ? 'II' : 'MM'), ...n(42, 2), ...n(8, 4),
+      ...n(1, 2), ...n(0x0112, 2), ...n(3, 2), ...n(1, 4), ...n(6, 2), 0, 0, ...n(26, 4),
+    ]);
+  };
+  const jfif = segment(0xe0, text('JFIF\0'));
+  const copy = Uint8Array.from([0xff, 0xd8, ...jfif, ...picture]);
+
+  it.each([true, false])('keeps the details, upright and without the old preview (little endian: %s)', (little) => {
+    const original = Uint8Array.from([0xff, 0xd8, ...jfif, ...exif(little), ...picture]);
+    const expected = exif(little);
+    expected[little ? 28 : 29] = 1; // orientation
+    expected.fill(0, -4); // the link to the second directory
+    expect([...carryExif(original, copy)]).toEqual([0xff, 0xd8, ...expected, ...picture]);
+    expect([...original.subarray(2 + jfif.length, -picture.length)]).toEqual(exif(little));
+  });
+
+  it('leaves the copy as it is when there are no usable details', () => {
+    const broken = segment(0xe1, [...text('Exif\0\0'), ...text('II'), 42, 0, 255, 255, 0, 0]);
+    for (const original of [[0xff, 0xd8, ...picture], [0xff, 0xd8, ...broken, ...picture]]) {
+      expect(carryExif(Uint8Array.from(original), copy)).toEqual(copy);
+    }
+  });
+
+  it('wants at least 30% saved', () => {
+    expect(worthSending(1000, 700)).toBe(true);
+    expect(worthSending(1000, 701)).toBe(false);
+  });
+
+  it('wants at least 5% saved on a PNG, which loses nothing', () => {
+    expect(worthSendingPng(1000, 950)).toBe(true);
+    expect(worthSendingPng(1000, 951)).toBe(false);
   });
 });
 

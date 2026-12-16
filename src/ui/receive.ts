@@ -4,6 +4,8 @@ import type { ScanReply } from './scan.worker';
 import { Receiver } from '../core/session';
 import type { ReceivedFile } from '../core/container';
 
+declare const __SAVE_STATS__: boolean;
+
 const video = $<HTMLVideoElement>('video');
 const status = $('status');
 const progress = $<HTMLProgressElement>('progress');
@@ -34,7 +36,7 @@ let startedProgress = 0;
 let tally = newTally();
 
 function newTally() {
-  return { since: performance.now(), from: receiver.progress, frames: 0, skipped: 0, scans: 0, rescued: 0, codes: [0, 0, 0] };
+  return { since: performance.now(), from: receiver.progress, frames: 0, skipped: 0, scans: 0, rescued: 0, scanMs: 0, codes: [0, 0, 0] };
 }
 
 /** "59 fps camera at 1920×1080 · ..." */
@@ -61,6 +63,7 @@ const awake = keepAwake(() => stream !== null);
 function stop(): void {
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
+  cancelFrame();
   workers.forEach((w) => w.terminate());
   workers = idle = [];
   $('viewfinder').hidden = true;
@@ -99,7 +102,51 @@ function report(text: string): void {
   $('tech').hidden = !text;
 }
 
+/** What is needed to find what limits the speed. Nothing about the file but its size. */
+function metrics() {
+  const seconds = (performance.now() - tally.since) / 1000;
+  const { stats } = receiver;
+  const scans = Math.max(1, tally.scans);
+  return {
+    packageBytes: receiver.totalLen,
+    seconds,
+    bytesPerSecond: ((1 - tally.from) * receiver.totalLen) / seconds,
+    startProgress: tally.from,
+    blockSize: receiver.blockSize,
+    codesOnScreen: tally.codes[2]! > 0 ? 2 : 1,
+    codesShownPerSecond: stats.shown / seconds,
+    codesCaught: stats.caught,
+    caughtLeft: stats.caughtOn(0),
+    caughtRight: stats.caughtOn(1),
+    readsPerCode: stats.readsPerCode,
+    cameraSetting: camera.value,
+    width: canvas.width,
+    height: canvas.height,
+    cameraFps: tally.frames / seconds,
+    framesSkipped: tally.skipped / Math.max(1, tally.frames),
+    scansPerSecond: tally.scans / seconds,
+    msPerScan: tally.scanMs / scans,
+    scansWithCodes: tally.codes.map((n) => n / scans),
+    secondTries: tally.rescued,
+    scanners: SCANNERS,
+    cores: navigator.hardwareConcurrency,
+    device: navigator.userAgent,
+  };
+}
+
+/** Sends them to the computer. Says so on the page if that fails; the file is fine. */
+async function saveMetrics(entry: ReturnType<typeof metrics>): Promise<void> {
+  try {
+    const reply = await fetch(new URL('stats', location.href), { method: 'POST', body: JSON.stringify(entry) });
+    if (!reply.ok) throw new Error(String(reply.status));
+  } catch {
+    details.textContent += ' · These figures could not be saved on the computer.';
+    $('tech').hidden = false;
+  }
+}
+
 async function finish(): Promise<void> {
+  const entry = metrics();
   // Before the camera stops: the figures describe the transfer just done.
   const seconds = (performance.now() - tally.since) / 1000;
   // Too short to measure: a note or a tiny file arrives in a single scan.
@@ -114,6 +161,7 @@ async function finish(): Promise<void> {
     return fail((error as Error).message);
   }
   report(summary);
+  if (__SAVE_STATS__) void saveMetrics(entry);
   progress.hidden = true;
   $('done').hidden = false;
   if (received.type === NOTE_TYPE) showNote(received);
@@ -140,6 +188,7 @@ function onScan(worker: Worker, reply: ScanReply): void {
   if (!receiver.totalLen) return;
   tally.scans++;
   if (reply.rescued) tally.rescued++;
+  tally.scanMs += reply.ms;
   tally.codes[Math.min(2, reply.codes.length)]!++;
   if (receiver.complete) return void finish();
 
@@ -185,9 +234,18 @@ function capture(): void {
   nextFrame();
 }
 
+/** The request for the next frame that has not been answered yet. */
+let frameRequest = 0;
+
 function nextFrame(): void {
-  if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(capture);
-  else requestAnimationFrame(capture);
+  if ('requestVideoFrameCallback' in video) frameRequest = video.requestVideoFrameCallback(capture);
+  else frameRequest = requestAnimationFrame(capture);
+}
+
+/** A request left waiting when the camera stops would start a second loop with the next one. */
+function cancelFrame(): void {
+  if ('cancelVideoFrameCallback' in video) video.cancelVideoFrameCallback(frameRequest);
+  else cancelAnimationFrame(frameRequest);
 }
 
 async function start(): Promise<void> {
