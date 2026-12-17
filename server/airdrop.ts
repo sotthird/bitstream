@@ -9,7 +9,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { hasKey, isLocal } from './wifi.ts';
+import { hasKey, isLocal } from './local.ts';
 
 export const UNIT = 'bitstream-airdrop.service';
 /** Keep in step with RuntimeMaxSec in airdrop/install.sh. */

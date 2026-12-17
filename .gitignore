@@ -3,5 +3,6 @@ dist/
 rust/target/
 rust/*/target/
 airdrop/target/
+shelf/target/
 stats/
 shared/
