@@ -4,6 +4,8 @@ import type { ScanReply } from './scan.worker';
 import { Receiver } from '../core/session';
 import { loadRust } from '../core/rust';
 import type { ReceivedFile } from '../core/container';
+import { blocks, percentage } from './blocks';
+import { drawIn, pop, pressable, whenShown } from './effects';
 
 declare const __SAVE_STATS__: boolean;
 
@@ -22,6 +24,14 @@ const copyButton = $<HTMLButtonElement>('copy');
 const prompt = $<HTMLDialogElement>('prompt');
 const openLink = $<HTMLAnchorElement>('open');
 remember(camera, 'camera');
+percentage(progress, $('percent'));
+blocks(progress, 20, 6);
+pressable();
+whenShown($('done'), () => {
+  const svg = document.querySelector<SVGElement>('#done svg')!;
+  pop(svg);
+  drawIn(svg);
+});
 
 /** One scanner per spare core, so frames are read in parallel. */
 const SCANNERS = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));

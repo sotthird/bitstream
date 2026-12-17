@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#2430d9">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0d4a">
+  <title>AirDrop · Bitstream</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%232430d9'/%3E%3Cpath fill='%23ffd60a' d='M5 5h22v22H5z M10 10v12h12V10z' fill-rule='evenodd'/%3E%3Cpath fill='%23fff' d='M13 13h6v6h-6z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./src/ui/style.css">
+</head>
+<body>
+  <main class="receive-page wifi-page air-page">
+    <header class="top">
+      <a class="brand" href="./">Bitstream</a>
+    </header>
+
+    <div class="page-head">
+      <h1>AirDrop</h1>
+      <p>From your iPhone to this computer, with no network and no cable.</p>
+    </div>
+
+    <p id="status" class="status" role="status">Connecting…</p>
+
+    <div id="shelf" class="shelf" hidden>
+      <div class="column">
+        <section id="airdropCard" class="card" hidden>
+          <div class="card-head">
+            <span id="airdropTime" class="chip" hidden></span>
+          </div>
+          <progress id="airdropLeft" max="1" value="1" aria-hidden="true" hidden></progress>
+          <div id="airdropIcon" class="airicon"></div>
+          <p id="airdropInfo" role="status"></p>
+          <ol id="airdropSteps" class="steps" hidden>
+            <li>On the iPhone, set AirDrop to <strong>Everyone for 10 Minutes</strong>.</li>
+            <li>Share the file, tap AirDrop and pick <strong>Bitstream</strong>.</li>
+            <li>Press <strong>Accept</strong> when it appears here.</li>
+          </ol>
+          <div id="airdropAsk" class="ask" hidden>
+            <p id="airdropAskText" role="alert"></p>
+            <ul id="airdropAskFiles"></ul>
+            <div class="toolbar">
+              <button id="airdropAccept" class="primary big" type="button" data-icon="accept">Accept</button>
+              <button id="airdropDecline" class="big" type="button" data-icon="decline">Decline</button>
+            </div>
+          </div>
+          <button id="airdropButton" type="button" hidden></button>
+        </section>
+      </div>
+
+      <div class="column">
+        <section class="card">
+          <h2 data-icon="download">Shared files</h2>
+          <p id="empty" class="hint">Nothing here yet. Files you receive show up here.</p>
+          <ul id="files" class="files"></ul>
+          <p class="hint">Click a file to download it. They stay in the <code>shared</code> folder on the computer until you delete them there.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="./src/ui/logo.ts"></script>
+  <script type="module" src="./src/ui/airdrop.ts"></script>
+</body>
+</html>

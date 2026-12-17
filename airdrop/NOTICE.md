@@ -9,7 +9,7 @@ by SEEMOO Lab. The licence text is in [../LICENSE](../LICENSE).
 ## Changes made for Bitstream, 2026-12-17
 
 - `crates/luftlift-rs/src/server.rs`: an incoming transfer can be accepted through files that
-  Bitstream's Wi-Fi page reads and answers, instead of a desktop notification.
+  Bitstream's AirDrop page reads and answers, instead of a desktop notification.
 - `crates/filin-rs` is unchanged. The tray application is left out, so `Cargo.toml` and
   `Cargo.lock` no longer list it.
 - `airdropd.sh`: join errors are logged, joining the network is given longer, a failure prints

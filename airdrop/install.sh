@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the AirDrop receiver as a service that Bitstream's Wi-Fi page can start and stop.
+# Installs the AirDrop receiver as a service that Bitstream's AirDrop page can start and stop.
 # It never starts on its own. Build first (npm run build:airdrop), then:
 #   sudo airdrop/install.sh
 set -euo pipefail
