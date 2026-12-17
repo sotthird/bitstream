@@ -3,6 +3,7 @@ import { loadRust } from '../core/rust';
 import { $, formatSize, formatTime, keepAwake } from './common';
 import { blocks } from './blocks';
 import { placeIcons, pressable } from './effects';
+import { arrive, discard } from './morph';
 import { api, findKey, refreshFiles } from './shelf';
 
 /** True only when this computer's own server, which has the shelf, serves the page. */
@@ -16,6 +17,10 @@ const uploadInfo = $('uploadInfo');
 const files = $<HTMLUListElement>('files');
 
 let uploading = false;
+/** Set when the home page's picture is on its way to becoming the code below. */
+const settle = __WIFI__ && __LAN_ADDRESS__ ? arrive() : (discard(), null);
+/** Called once the page is showing everything, so that the pieces of home have somewhere to land. */
+let land: (() => void) | null = null;
 const awake = keepAwake(() => uploading);
 
 async function showCode(key: string): Promise<void> {
@@ -24,7 +29,7 @@ async function showCode(key: string): Promise<void> {
   url.hostname = __LAN_ADDRESS__;
   url.hash = `key=${key}`;
   await loadRust();
-  const { size, dark } = qrModules(new TextEncoder().encode(url.href));
+  const { size, cells, dark } = qrModules(new TextEncoder().encode(url.href));
   const canvas = $<HTMLCanvasElement>('code');
   const scale = 6;
   canvas.width = canvas.height = (size + 8) * scale;
@@ -37,6 +42,7 @@ async function showCode(key: string): Promise<void> {
   }
   $<HTMLAnchorElement>('link').href = $('link').textContent = url.href;
   $('phoneCard').hidden = false;
+  land = () => settle?.({ size, cells: cells as unknown as Uint8Array }, canvas);
 }
 
 /** XMLHttpRequest rather than fetch: it reports how much of the upload has gone. */
@@ -129,6 +135,8 @@ async function start(): Promise<void> {
   const again = async () => {
     if (document.visibilityState === 'visible') {
       await refresh();
+      land?.();
+      land = null;
     }
     setTimeout(again, 2000);
   };

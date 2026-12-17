@@ -16,6 +16,11 @@
       <a class="brand" href="./">Bitstream</a>
     </header>
 
+    <div class="page-head">
+      <h1>Wi-Fi</h1>
+      <p>Between your iPhone and this computer, both ways.</p>
+    </div>
+
     <p id="status" class="status" role="status">Connecting…</p>
 
     <div id="shelf" class="shelf" hidden>
@@ -49,6 +54,35 @@
       </div>
     </div>
   </main>
+  <script>
+    // Coming from the home page: draw it again here, before this page is first painted, so that
+    // nothing blinks on the way. src/ui/morph.ts then turns it into this page.
+    (() => {
+      const note = JSON.parse(sessionStorage.getItem('morph') || 'null');
+      // The note is for the page being opened now, not for a visit later.
+      if (!note || note.to !== location.pathname || Date.now() - note.at > 5000 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      document.documentElement.classList.add('arriving');
+      const layer = document.createElement('div');
+      layer.id = 'morph-layer';
+      layer.inert = true;
+      layer.setAttribute('aria-hidden', 'true');
+      layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:5';
+      layer.innerHTML = note.page.html;
+      layer.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+      // The picture's blocks may have been caught mid-assembly: draw them whole.
+      layer.querySelectorAll('.mosaic i').forEach((e) => e.removeAttribute('style'));
+      const place = (e, at) => Object.assign(e.style, { position: 'absolute', margin: '0', left: at.left + 'px', top: at.top + 'px', width: at.width + 'px', height: at.height + 'px' });
+      place(layer.querySelector('main'), note.page);
+      const orb = new Image();
+      orb.className = 'orb-still';
+      orb.src = note.orb.image;
+      place(orb, note.orb);
+      layer.append(orb);
+      document.body.append(layer);
+      // Should the page's own script never take over, the home page does not stay in the way.
+      setTimeout(() => { layer.remove(); document.documentElement.classList.remove('arriving'); }, 5000);
+    })();
+  </script>
   <script type="module" src="./src/ui/logo.ts"></script>
   <script type="module" src="./src/ui/wifi.ts"></script>
 </body>

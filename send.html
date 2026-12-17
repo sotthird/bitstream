@@ -90,7 +90,7 @@
     (() => {
       const note = JSON.parse(sessionStorage.getItem('morph') || 'null');
       // The note is for the page being opened now, not for a visit later.
-      if (!note || Date.now() - note.at > 5000 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (!note || note.to !== location.pathname || Date.now() - note.at > 5000 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       document.documentElement.classList.add('arriving');
       const layer = document.createElement('div');
       layer.id = 'morph-layer';

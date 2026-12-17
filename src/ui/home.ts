@@ -34,7 +34,7 @@ const cells = Array.from({ length: SIZE * SIZE }, (_, i) => {
   return cell;
 });
 mosaic.append(...cells);
-leaveFrom(mosaic, document.querySelector<HTMLAnchorElement>('.route.send')!);
+leaveFrom(mosaic, document.querySelectorAll<HTMLAnchorElement>('.route.send, .route:not(.send, .light, .receive)'));
 placeIcons();
 pressable();
 

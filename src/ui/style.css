@@ -133,8 +133,8 @@ canvas { image-rendering: pixelated; }
 /* The real code waits out of sight while the home page's picture moves onto it. */
 .morphing #canvas { visibility: hidden; }
 /* Coming from the home page, Send's own parts stay out of sight until the pieces of home reach them. */
-.arriving .page-head h1, .arriving .page-head p, .arriving .send-panel, .arriving .settings,
-.arriving .send-page .brand:not([style]) { opacity: 0; }
+.arriving :is(.page-head h1, .page-head p, .send-panel, .settings, .wifi-page .card, .status),
+.arriving .top .brand:not([style]) { opacity: 0; }
 /* A drop target is framed like a viewfinder: four corners. */
 .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 10rem; padding: 24px; text-align: center; cursor: pointer;
   --c: var(--accent);

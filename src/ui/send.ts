@@ -5,7 +5,7 @@ import { createSender } from '../core/session';
 import { autoSettings, type Settings } from '../core/settings';
 import { $, formatSize, formatTime, keepAwake, remember } from './common';
 import { shrink } from './shrink';
-import { arrive } from './morph';
+import { arrive, discard } from './morph';
 import { enter, placeIcons, pressable } from './effects';
 
 const canvas = $<HTMLCanvasElement>('canvas');
@@ -42,10 +42,7 @@ function receiveUrl(): URL | null {
 const link = receiveUrl();
 /** Set when the home page's picture is on its way to becoming the link's code. */
 let settle = link ? arrive() : null;
-if (!link) {
-  document.getElementById('morph-layer')?.remove();
-  document.documentElement.classList.remove('arriving');
-}
+if (!link) discard();
 
 type Sender = Awaited<ReturnType<typeof createSender>>;
 let file: File | null = null;
