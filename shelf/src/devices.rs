@@ -14,6 +14,9 @@ const WAIT: u64 = 2 * 60_000;
 const COOLING: u64 = 30_000;
 const MAX_WAITING: usize = 8;
 const MAX_FILES: usize = 100;
+/// Requests waiting from one address: one device on the network must not
+/// take every place and keep the others out.
+const MAX_WAITING_PER_ADDRESS: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -153,7 +156,9 @@ impl Devices {
                 }
             }
         }
-        if self.devices.iter().filter(|d| d.state == State::Pending).count() >= MAX_WAITING {
+        if self.devices.iter().filter(|d| d.state == State::Pending).count() >= MAX_WAITING
+            || self.devices.iter().filter(|d| d.state == State::Pending && d.address == address).count() >= MAX_WAITING_PER_ADDRESS
+        {
             return None;
         }
         self.devices.push(Device { id: id.into(), name: clean_name(name), address: address.into(), state: State::Pending, token: random_hex(24), since: now });
@@ -314,12 +319,23 @@ mod tests {
         let time = Arc::new(AtomicU64::new(0));
         let mut devices = at(&time);
         for n in 0..8 {
-            assert_eq!(devices.connect(&format!("{n:032x}"), "d", "x"), Some(State::Pending));
+            assert_eq!(devices.connect(&format!("{n:032x}"), "d", &format!("10.0.0.{n}")), Some(State::Pending));
         }
         assert_eq!(devices.connect(&"f".repeat(32), "d", "x"), None);
         time.store(121_000, Ordering::SeqCst);
         assert!(devices.asks().connects.is_empty());
         assert_eq!(devices.connect(&"f".repeat(32), "d", "x"), Some(State::Pending));
+    }
+
+    #[test]
+    fn keeps_one_address_from_taking_every_place() {
+        let mut devices = plain();
+        assert_eq!(devices.connect(&"1".repeat(32), "d", "10.0.0.9"), Some(State::Pending));
+        assert_eq!(devices.connect(&"2".repeat(32), "d", "10.0.0.9"), Some(State::Pending));
+        assert_eq!(devices.connect(&"3".repeat(32), "d", "10.0.0.9"), None);
+        // Asking again is not a new place, and another device still gets one.
+        assert_eq!(devices.connect(&"1".repeat(32), "d", "10.0.0.9"), Some(State::Pending));
+        assert_eq!(devices.connect(&"4".repeat(32), "d", "10.0.0.10"), Some(State::Pending));
     }
 
     #[test]

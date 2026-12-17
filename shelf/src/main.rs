@@ -50,6 +50,16 @@ fn main() {
         std::process::exit(2);
     }
 
+    // What arrives, and the figures, are for the person who runs this alone.
+    for folder in [&shared, &stats] {
+        let _ = std::fs::create_dir_all(folder);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
     let started = Instant::now();
     let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(move || started.elapsed().as_millis() as u64);
     let app = Arc::new(App {

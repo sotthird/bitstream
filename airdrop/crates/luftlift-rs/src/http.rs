@@ -117,6 +117,7 @@ pub fn format_response(resp: &HttpResponse) -> Vec<u8> {
     let reason = match resp.status {
         200 => "OK",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         406 => "Not Acceptable",
         100 => "Continue",

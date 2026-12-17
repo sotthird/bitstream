@@ -86,7 +86,10 @@ export function startShelf(options: ShelfOptions) {
     }
     headers['x-bitstream-secret'] = secret;
     headers['x-bitstream-remote'] = request.socket.remoteAddress ?? '';
-    headers['x-bitstream-host'] = String(request.headers[':authority'] ?? request.headers.host ?? '');
+    // Where a request names its host twice (HTTP/2 and Host), the two must agree, or it names none.
+    const authority = request.headers[':authority'];
+    const host = request.headers.host;
+    headers['x-bitstream-host'] = authority !== undefined && host !== undefined && String(authority) !== String(host) ? '' : String(authority ?? host ?? '');
 
     const upstream = httpRequest({ host: '127.0.0.1', port, method: request.method, path: request.url, headers, agent }, (answer) => {
       const sent: OutgoingHttpHeaders = {};
