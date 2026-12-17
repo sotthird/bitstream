@@ -236,6 +236,15 @@ dialog pre { max-height: 30vh; margin-bottom: 14px; border: 1.5px solid var(--li
 .ask button { border-color: #05061a; background: transparent; color: #05061a; }
 .ask button.primary, .ask button:hover { background: #05061a; color: #fff; }
 .success { color: var(--green); font-weight: 800; overflow-wrap: anywhere; }
+.asks { display: flex; flex-direction: column; gap: 12px; }
+.asks .ask ul li + li { margin-top: 2px; }
+.asks .ask button { display: flex; align-items: center; justify-content: center; gap: 8px; }
+/* Bitstreams on the network: a name and where it is, with a button to connect. */
+.nodes .node { display: flex; align-items: center; gap: 12px; padding: 10px 6px; }
+.nodes .node > span { min-width: 0; flex: 1; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.nodes .node small { color: var(--soft); font-weight: 700; }
+.nodes .node button { flex: none; min-width: 7.5rem; }
+.nodes .node button:disabled { cursor: default; background: transparent; color: var(--green); border-color: var(--green); }
 .files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .files li + li { border-top: 1.5px solid var(--line); }
 .files .button { display: flex; align-items: center; gap: 12px; text-align: left; overflow-wrap: anywhere; border: 0; padding: 10px 6px; }

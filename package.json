@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "phone": "vite build --mode phone && vite preview --mode phone --host",
+    "phone": "npm run build:shelf && vite build --mode phone && vite preview --mode phone --host",
+    "build:shelf": "cargo build --release --manifest-path shelf/Cargo.toml",
+    "test:shelf": "cargo test --manifest-path shelf/Cargo.toml",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",

@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
-import { networkInterfaces } from 'node:os';
+import { hostname, networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import { airdropHandler } from './server/airdrop.ts';
+import { startShelf } from './server/shelf.ts';
 import { appendStat } from './server/stats.ts';
-import { MAX_FILE, wifiHandler } from './server/wifi.ts';
 
 /**
  * The worker for `npm run phone`, where nothing is cached: Safari can send uploads empty
@@ -75,7 +75,10 @@ function saveStats(): Plugin {
   };
 }
 
-/** The shared shelf behind the Wi-Fi page (server/wifi.ts), and the AirDrop page that fills it (server/airdrop.ts). */
+/**
+ * The shared shelf behind the Wi-Fi page, a program in Rust (shelf/) that this passes requests
+ * to (server/shelf.ts), and the AirDrop page that fills the shelf (server/airdrop.ts).
+ */
 function wifi(): Plugin {
   return {
     name: 'wifi',
@@ -83,12 +86,22 @@ function wifi(): Plugin {
       const stats = fileURLToPath(new URL('./stats/', import.meta.url));
       const shared = fileURLToPath(new URL('./shared/', import.meta.url));
       const key = randomBytes(16).toString('hex');
-      const handle = wifiHandler(shared, key, MAX_FILE, (transfer) => appendStat(stats, transfer));
-      server.middlewares.use('/api/wifi', (request, response) => void handle(request, response));
+      const shelf = startShelf({ shared, stats, name: hostname().slice(0, 40), key });
+      server.middlewares.use('/api/wifi', (request, response) => shelf.handle(request, response));
       const airdrop = airdropHandler(shared, key);
       server.middlewares.use('/api/airdrop', (request, response) => void airdrop(request, response));
+      const http = server.httpServer as Server;
+      // The shelf tells the other computers which port the pages are on, so it starts once that is known.
+      const begin = () => void shelf.start((http.address() as { port: number }).port);
+      if (http.listening) begin();
+      else http.once('listening', begin);
+      http.once('close', shelf.stop);
+      process.once('exit', shelf.stop);
       // Node gives a request five minutes; a large file over a weak signal takes longer.
-      (server.httpServer as Server).requestTimeout = 60 * 60 * 1000;
+      http.requestTimeout = 60 * 60 * 1000;
+      // HTTP/2 lets a sender have only 64 KB in flight at first, which on Wi-Fi caps an upload well
+      // below what the air allows. Phones send several files at once, so give each connection room.
+      http.on('session', (session: { setLocalWindowSize?: (size: number) => void }) => session.setLocalWindowSize?.(16 * 1024 * 1024));
     },
   };
 }

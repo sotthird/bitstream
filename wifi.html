@@ -23,11 +23,19 @@
 
     <p id="status" class="status" role="status">Connecting…</p>
 
+    <div id="asks" class="asks" hidden></div>
+
+    <section id="nodesCard" class="card" hidden>
+      <h2 data-icon="radar">Bitstreams on this network</h2>
+      <p id="nodesHint" class="hint"></p>
+      <ul id="nodes" class="files nodes"></ul>
+    </section>
+
     <div id="shelf" class="shelf" hidden>
       <div id="connect" class="column" hidden>
         <section id="phoneCard" class="card" hidden>
           <h2 data-icon="wifi">Connect your iPhone</h2>
-          <p class="hint">Point the iPhone’s Camera at the code, then tap the link. This sends both ways and stays online.</p>
+          <p class="hint">Point the iPhone’s Camera at the code, then tap the link. Your computer asks you to accept it, once.</p>
           <canvas id="code" role="img" aria-label="Code that opens this page on your iPhone"></canvas>
           <details><summary>Show the link instead</summary><a id="link"></a></details>
         </section>
