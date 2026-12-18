@@ -453,6 +453,30 @@ pub fn spawn_http_server(
     Ok(IntrospectServer { local_addr, handle: Some(handle) })
 }
 
+const MAX_INTROSPECT_HEADER_BYTES: usize = 16 * 1024;
+const MAX_INTROSPECT_BODY_BYTES: usize = 64 * 1024;
+
+/// `localhost`, `127.0.0.1` or `[::1]`, with or without a port; a request
+/// without a Host (HTTP/1.0 from a tool) is taken as local too.
+fn is_loopback_host(host: &str) -> bool {
+    if host.is_empty() {
+        return true;
+    }
+    let name = match host.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((inside, "")) => format!("[{inside}]"),
+            Some((inside, after)) if after.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) => format!("[{inside}]"),
+            _ => return false,
+        },
+        None => match host.split_once(':') {
+            Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name.to_string(),
+            Some(_) => return false,
+            None => host.to_string(),
+        },
+    };
+    ["localhost", "127.0.0.1", "[::1]"].contains(&name.to_ascii_lowercase().as_str())
+}
+
 fn serve_loop(listener: &std::net::TcpListener, state: Arc<IntrospectState>) {
     for stream in listener.incoming() {
         match stream {
@@ -481,6 +505,8 @@ fn handle_introspect_connection(
 ) -> std::io::Result<()> {
     use std::io::{BufRead, BufReader, Read, Write};
 
+    // A client that sends nothing must not hold this one-at-a-time server.
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let mut reader = BufReader::new(stream);
     let mut req_line = String::new();
     if reader.read_line(&mut req_line)? == 0 {
@@ -492,17 +518,32 @@ fn handle_introspect_connection(
 
     // Read headers up to the blank line.
     let mut content_length: usize = 0;
+    let mut host = String::new();
+    let mut from_page = false;
+    let mut header_bytes = 0usize;
     loop {
         let mut h = String::new();
         let n = reader.read_line(&mut h)?;
+        header_bytes += n;
+        if header_bytes > MAX_INTROSPECT_HEADER_BYTES {
+            return Ok(());
+        }
         if n == 0 || h.trim().is_empty() {
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
+            let k = k.trim();
+            if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("host") {
+                host = v.trim().to_string();
+            } else if k.eq_ignore_ascii_case("origin") || k.eq_ignore_ascii_case("sec-fetch-site") {
+                from_page = true;
             }
         }
+    }
+    if content_length > MAX_INTROSPECT_BODY_BYTES {
+        return Ok(());
     }
 
     // Read body.
@@ -511,10 +552,18 @@ fn handle_introspect_connection(
         reader.read_exact(&mut body)?;
     }
 
-    let resp = route_introspect(state, method, target, &body);
+    // Only for tools on this computer, such as curl. A web page open in a
+    // browser could otherwise read who sent what, or switch on tracing, and
+    // a site whose name points here could too (DNS rebinding).
+    let resp = if from_page || !is_loopback_host(&host) {
+        IntrospectResponse::json(403, &serde_json::json!({ "error": "forbidden" }))
+    } else {
+        route_introspect(state, method, target, &body)
+    };
     let reason = match resp.status {
         200 => "OK",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         _ => "OK",
     };
@@ -523,7 +572,6 @@ fn handle_introspect_connection(
          Content-Type: application/json\r\n\
          Content-Length: {cl}\r\n\
          Connection: close\r\n\
-         Access-Control-Allow-Origin: *\r\n\
          \r\n",
         status = resp.status,
         cl = resp.body.len(),
@@ -1066,4 +1114,19 @@ mod tests {
         let result = spawn_http_server("0.0.0.0:0", state);
         assert!(result.is_err(), "must refuse to bind a non-loopback address");
     }
+
+    #[test]
+    fn answers_only_tools_on_this_computer() {
+        assert!(is_loopback_host("localhost"));
+        assert!(is_loopback_host("127.0.0.1:9931"));
+        assert!(is_loopback_host("[::1]:9931"));
+        assert!(is_loopback_host(""));
+        assert!(!is_loopback_host("evil.example:9931"));
+        assert!(!is_loopback_host("localhost.evil.example"));
+        assert!(!is_loopback_host("localhost:"));
+        assert!(!is_loopback_host("[::1]x"));
+        assert!(!is_loopback_host("[::1]é"));
+        assert!(!is_loopback_host("[::1]:"));
+    }
+
 }

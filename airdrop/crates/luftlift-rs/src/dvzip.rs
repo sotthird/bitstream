@@ -25,6 +25,35 @@ use tracing::debug;
 /// Top bit of a block length: the block is stored, not compressed.
 const STORED_BLOCK: u32 = 0x8000_0000;
 
+/// The most an upload may decode to. A few hundred KB of zlib can otherwise
+/// inflate to many GB and take all the computer's memory (a "zip bomb").
+/// Photos and videos barely compress, so a real upload is never near this.
+pub const MAX_INFLATED_BYTES: usize = 1024 * 1024 * 1024;
+
+/// Why a block could not be added.
+#[derive(Debug)]
+pub enum InflateError {
+    /// The archive would grow past [`MAX_INFLATED_BYTES`].
+    TooBig,
+    /// The zlib stream is damaged.
+    Damaged(std::io::Error),
+}
+
+/// Inflate one zlib block, given how much has been decoded before it. Never
+/// lets the total pass [`MAX_INFLATED_BYTES`]: inflating stops one byte past it.
+pub fn inflate_block(raw: &[u8], already: usize) -> Result<Vec<u8>, InflateError> {
+    let room = MAX_INFLATED_BYTES.saturating_sub(already);
+    let mut buf = Vec::new();
+    ZlibDecoder::new(raw)
+        .take(room as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(InflateError::Damaged)?;
+    if buf.len() > room {
+        return Err(InflateError::TooBig);
+    }
+    Ok(buf)
+}
+
 /// Decode a dvzip payload into the underlying CPIO archive bytes.
 ///
 /// Matches `opendrop-patch/dvzip.py::dvzip_to_cpio`: walk framed zlib blocks,
@@ -54,15 +83,21 @@ pub fn dvzip_to_cpio(data: &[u8]) -> Vec<u8> {
         let raw = &data[pos..pos + block_len];
         pos += block_len;
         if stored {
+            if out.len() + raw.len() > MAX_INFLATED_BYTES {
+                debug!(pos, "dvzip: stopping, archive too big");
+                break;
+            }
             out.extend_from_slice(raw);
             continue;
         }
 
-        let mut decoder = ZlibDecoder::new(raw);
-        let mut buf = Vec::new();
-        match decoder.read_to_end(&mut buf) {
-            Ok(_) => out.extend_from_slice(&buf),
-            Err(e) => debug!(block_len, pos, error = %e, "dvzip: skipping malformed zlib block"),
+        match inflate_block(raw, out.len()) {
+            Ok(buf) => out.extend_from_slice(&buf),
+            Err(InflateError::TooBig) => {
+                debug!(pos, "dvzip: stopping, archive too big");
+                break;
+            }
+            Err(InflateError::Damaged(e)) => debug!(block_len, pos, error = %e, "dvzip: skipping malformed zlib block"),
         }
     }
     out
@@ -96,13 +131,13 @@ pub fn dvzip_to_cpio_strict(data: &[u8]) -> Option<Vec<u8>> {
         let raw = &data[pos..pos + block_len];
         pos += block_len;
         if stored {
+            if out.len() + raw.len() > MAX_INFLATED_BYTES {
+                return None;
+            }
             out.extend_from_slice(raw);
             continue;
         }
-        let mut decoder = ZlibDecoder::new(raw);
-        let mut buf = Vec::new();
-        decoder.read_to_end(&mut buf).ok()?;
-        out.extend_from_slice(&buf);
+        out.extend_from_slice(&inflate_block(raw, out.len()).ok()?);
     }
     Some(out)
 }
@@ -156,7 +191,7 @@ pub fn cpio_to_dvzip_blocks(cpio: &[u8], num_blocks: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cpio_to_dvzip, cpio_to_dvzip_blocks, dvzip_to_cpio};
+    use super::{cpio_to_dvzip, cpio_to_dvzip_blocks, dvzip_to_cpio, dvzip_to_cpio_strict, inflate_block, InflateError, MAX_INFLATED_BYTES};
     use crate::cpio::build_odc_cpio;
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
@@ -284,4 +319,22 @@ mod tests {
         assert!(!dvzip.is_empty(), "empty CPIO still produces one zlib block");
         assert_eq!(dvzip_to_cpio(&dvzip), Vec::<u8>::new());
     }
+
+    #[test]
+    fn stops_a_block_that_inflates_past_the_limit() {
+        // 1 GiB and a little of zeros squeezes into about a megabyte.
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+        let zeros = vec![0u8; 1024 * 1024];
+        for _ in 0..=MAX_INFLATED_BYTES / zeros.len() {
+            encoder.write_all(&zeros).unwrap();
+        }
+        let bomb = encoder.finish().unwrap();
+        assert!(matches!(inflate_block(&bomb, 0), Err(InflateError::TooBig)));
+        assert!(matches!(inflate_block(&bomb, MAX_INFLATED_BYTES), Err(InflateError::TooBig)));
+        let mut framed = (bomb.len() as u32).to_be_bytes().to_vec();
+        framed.extend_from_slice(&bomb);
+        assert!(dvzip_to_cpio_strict(&framed).is_none());
+        assert!(dvzip_to_cpio(&framed).is_empty());
+    }
+
 }

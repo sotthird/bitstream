@@ -13,7 +13,9 @@ use anyhow::{Context, Result};
 use rustls::ServerConfig;
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, SocketAddrV6, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, SocketAddrV6, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
@@ -28,6 +30,38 @@ const MAX_REQUEST_BODY_BYTES: usize = 256 * 1024 * 1024;
 const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_millis(1500);
 const UPLOAD_TRAILER_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 const UPLOAD_COMPLETE_GRACE_TIMEOUT: Duration = Duration::from_millis(50);
+/// Bodies of anything but an accepted /Upload (/Discover, /Ask) are small
+/// plists; anyone in range may send them, so they get far less room.
+const MAX_SMALL_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Connections served at once. An iPhone uses one or two; more are turned
+/// away so that nobody in range can exhaust threads or memory.
+const MAX_CONNECTIONS: usize = 32;
+/// A connection that sends nothing for this long is closed.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long after its /Ask is accepted a sender may start its /Upload.
+const UPLOAD_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// The sender whose /Ask was last accepted, and when. Only it may /Upload:
+/// without this, anyone in range could skip /Ask, and the person's answer,
+/// and write files straight into the output folder.
+type Approval = Arc<Mutex<Option<(IpAddr, Instant)>>>;
+
+fn upload_allowed(approval: &Approval, peer: Option<IpAddr>) -> bool {
+    let Some(peer) = peer else { return false };
+    approval
+        .lock()
+        .map(|a| matches!(*a, Some((ip, at)) if ip == peer && at.elapsed() < UPLOAD_WINDOW))
+        .unwrap_or(false)
+}
+
+/// Counts a connection for as long as it is served.
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 #[cfg(target_os = "linux")]
 const TCP_RCVBUF_BYTES: libc::c_int = 2 * 1024 * 1024;
 
@@ -275,9 +309,18 @@ pub fn serve_forever_with_confirm(
     let output_dir = Arc::new(output_dir);
     let dump_dir = dump_upload_dir();
     let last_sender: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    let approval: Approval = Arc::new(Mutex::new(None));
+    let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         match stream {
             Ok(tcp_stream) => {
+                if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    warn!("too many connections; turning one away");
+                    continue;
+                }
+                let slot = Slot(open.clone());
+                let approval = approval.clone();
                 let tls_config = tls_config.clone();
                 let cfg = cfg.clone();
                 let output_dir = output_dir.clone();
@@ -285,6 +328,7 @@ pub fn serve_forever_with_confirm(
                 let last_sender = last_sender.clone();
                 let introspect = introspect.clone();
                 thread::spawn(move || {
+                    let _slot = slot;
                     if let Err(e) = handle_tls_connection(
                         tcp_stream,
                         tls_config,
@@ -294,6 +338,7 @@ pub fn serve_forever_with_confirm(
                         last_sender,
                         introspect,
                         confirm_incoming,
+                        approval,
                     ) {
                         warn!(error = %e, "connection error");
                     }
@@ -314,8 +359,11 @@ fn handle_tls_connection(
     last_sender: Arc<Mutex<String>>,
     introspect: Arc<IntrospectState>,
     confirm_incoming: bool,
+    approval: Approval,
 ) -> Result<()> {
     configure_accepted_socket(&tcp_stream);
+    let peer = tcp_stream.peer_addr().ok().map(|a| a.ip());
+    let _ = tcp_stream.set_read_timeout(Some(IDLE_TIMEOUT));
     let conn = rustls::ServerConnection::new(tls_config)?;
     let mut tls = rustls::StreamOwned::new(conn, QuickAckStream::new(tcp_stream));
     // Read headers, then body. The split lets us emit an interim
@@ -336,6 +384,17 @@ fn handle_tls_connection(
             Err(e) => return Err(e),
         };
         let head_str = std::str::from_utf8(&header_bytes).unwrap_or("");
+        let (method, path, headers) = parse_headers(&header_bytes)?;
+        // Refused before its body is read, and before any 100 Continue.
+        if path == "/Upload" && !upload_allowed(&approval, peer) {
+            warn!(?peer, "upload without an accepted Ask; refused");
+            let mut resp = crate::http::HttpResponse::new(403);
+            resp.headers.push(("Connection".into(), "close".into()));
+            reader.get_mut().write_all(&format_response(&resp))?;
+            reader.get_mut().conn.send_close_notify();
+            reader.get_mut().flush()?;
+            return Ok(());
+        }
         if let Some(expect) = parse_header_value(head_str, "expect") {
             if expect.eq_ignore_ascii_case("100-continue") {
                 reader.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
@@ -347,7 +406,6 @@ fn handle_tls_connection(
                 reader.get_mut().flush()?;
             }
         }
-        let (method, path, headers) = parse_headers(&header_bytes)?;
         info!(
             method = %method,
             path = %path,
@@ -376,7 +434,8 @@ fn handle_tls_connection(
                 UPLOAD_TRAILER_PROBE_TIMEOUT,
             )?
         } else {
-            read_decoded_body(&mut reader, &headers)?
+            let limit = if path == "/Upload" { MAX_REQUEST_BODY_BYTES } else { MAX_SMALL_BODY_BYTES };
+            read_decoded_body(&mut reader, &headers, limit)?
         };
         info!(path = %path, body_bytes = body.len(), "HTTP request body complete");
         let req = HttpRequest { method, path, headers, body };
@@ -410,6 +469,20 @@ fn handle_tls_connection(
                 true
             }
         });
+        if let Ok(mut approved) = approval.lock() {
+            if req.path == "/Ask" {
+                // Accepted: this sender may upload now.
+                match (result.response.status, peer) {
+                    (200, Some(ip)) => *approved = Some((ip, Instant::now())),
+                    // A refusal takes back only what this same sender had.
+                    _ if approved.is_some_and(|(ip, _)| Some(ip) == peer) => *approved = None,
+                    _ => {}
+                }
+            } else if req.path == "/Upload" && !result.received_files.is_empty() {
+                // One upload to each answer.
+                *approved = None;
+            }
+        }
 
         // Env-gated raw /Upload capture for offline decode diffing against the
         // Python reference (opendrop-patch/dvzip.py). Off by default.
@@ -574,17 +647,18 @@ fn parse_header_value(headers: &str, name: &str) -> Option<String> {
 fn read_decoded_body(
     reader: &mut impl BufRead,
     headers: &std::collections::HashMap<String, String>,
+    limit: usize,
 ) -> Result<Vec<u8>> {
     if let Some(te_str) = headers.get("transfer-encoding") {
         if te_str.to_ascii_lowercase().contains("chunked") {
-            return read_chunked_payload(reader);
+            return read_chunked_payload(reader, limit);
         }
         return Ok(Vec::new());
     }
     if let Some(cl_str) = headers.get("content-length") {
         let len: usize = cl_str.parse().context("invalid Content-Length")?;
-        if len > MAX_REQUEST_BODY_BYTES {
-            anyhow::bail!("request body exceeds {MAX_REQUEST_BODY_BYTES} bytes");
+        if len > limit {
+            anyhow::bail!("request body exceeds {limit} bytes");
         }
         let mut body = vec![0u8; len];
         reader.read_exact(&mut body)?;
@@ -703,12 +777,18 @@ impl IncrementalUploadTracker {
                 let raw = &payload[self.dvzip_pos + 4..block_end];
                 self.dvzip_pos = block_end;
                 if stored {
-                    self.cpio_buf.extend_from_slice(raw);
-                } else {
-                    let mut dec = flate2::read::ZlibDecoder::new(raw);
-                    if dec.read_to_end(&mut self.cpio_buf).is_err() {
+                    if self.cpio_buf.len() + raw.len() > crate::dvzip::MAX_INFLATED_BYTES {
                         self.failed = true;
                         return;
+                    }
+                    self.cpio_buf.extend_from_slice(raw);
+                } else {
+                    match crate::dvzip::inflate_block(raw, self.cpio_buf.len()) {
+                        Ok(block) => self.cpio_buf.extend_from_slice(&block),
+                        Err(_) => {
+                            self.failed = true;
+                            return;
+                        }
                     }
                 }
             }
@@ -1110,12 +1190,12 @@ fn read_chunked_upload_with_trailer_probe(
                 } else if !payload.is_empty() {
                     Some(probe_timeout)
                 } else {
-                    None
+                    Some(IDLE_TIMEOUT)
                 };
                 let _ = reader.get_mut().sock.tcp().set_read_timeout(timeout);
                 match reader.read_line(&mut size_line) {
                     Ok(n) => {
-                        let _ = reader.get_mut().sock.tcp().set_read_timeout(None);
+                        let _ = reader.get_mut().sock.tcp().set_read_timeout(Some(IDLE_TIMEOUT));
                         break n;
                     }
                     Err(e)
@@ -1127,7 +1207,7 @@ fn read_chunked_upload_with_trailer_probe(
                             && (tracker.is_complete(&payload)
                                 || upload_body_is_complete(content_type, &payload))
                         {
-                            let _ = reader.get_mut().sock.tcp().set_read_timeout(None);
+                            let _ = reader.get_mut().sock.tcp().set_read_timeout(Some(IDLE_TIMEOUT));
                             info!(
                                 bytes = payload.len(),
                                 chunks,
@@ -1151,7 +1231,7 @@ fn read_chunked_upload_with_trailer_probe(
                         }
                     }
                     Err(e) => {
-                        let _ = reader.get_mut().sock.tcp().set_read_timeout(None);
+                        let _ = reader.get_mut().sock.tcp().set_read_timeout(Some(IDLE_TIMEOUT));
                         dump_truncated_upload(&payload, content_type, sender, chunks);
                         return Err(e.into());
                     }
@@ -1221,12 +1301,12 @@ fn read_chunked_upload_with_trailer_probe(
         Ok(payload)
     })();
 
-    let _ = reader.get_mut().sock.tcp().set_read_timeout(None);
+    let _ = reader.get_mut().sock.tcp().set_read_timeout(Some(IDLE_TIMEOUT));
     result
 }
 
 /// Read an HTTP/1.1 chunked body directly into its decoded payload buffer.
-fn read_chunked_payload(reader: &mut impl BufRead) -> Result<Vec<u8>> {
+fn read_chunked_payload(reader: &mut impl BufRead, limit: usize) -> Result<Vec<u8>> {
     let mut payload = Vec::new();
     let mut size_line = String::new();
     loop {
@@ -1264,8 +1344,8 @@ fn read_chunked_payload(reader: &mut impl BufRead) -> Result<Vec<u8>> {
             .len()
             .checked_add(size)
             .context("chunked request body size overflow")?;
-        if new_len > MAX_REQUEST_BODY_BYTES {
-            anyhow::bail!("request body exceeds {MAX_REQUEST_BODY_BYTES} bytes");
+        if new_len > limit {
+            anyhow::bail!("request body exceeds {limit} bytes");
         }
         let start = payload.len();
         payload.resize(new_len, 0);
@@ -1925,7 +2005,7 @@ mod tests {
         assert_eq!(path, "/Upload");
         let wire = b"5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: ok\r\n\r\n";
         let mut cursor = Cursor::new(&wire[..]);
-        let payload = read_decoded_body(&mut cursor, &headers).unwrap();
+        let payload = read_decoded_body(&mut cursor, &headers, MAX_REQUEST_BODY_BYTES).unwrap();
         assert_eq!(payload, b"hello world");
     }
 
@@ -2010,6 +2090,8 @@ mod tests {
             Arc::new(Mutex::new("iPhone".into())),
             introspect,
             false,
+            // This sender's /Ask was accepted a moment ago.
+            Arc::new(Mutex::new(Some(("127.0.0.1".parse().unwrap(), Instant::now())))),
         )
         .unwrap();
 
@@ -2121,10 +2203,96 @@ mod tests {
             Arc::new(Mutex::new(String::new())),
             Arc::new(IntrospectState::new()),
             true,
+            Arc::new(Mutex::new(None)),
         )
         .unwrap();
 
         let resp = client_handle.join().unwrap();
         assert!(resp.starts_with("HTTP/1.1 406"), "expected 406 decline, got: {resp:?}");
+    }
+
+    /// Sends one /Upload of a small file over TLS, with `approval` as the
+    /// receiver's state; answers with the response and whether it was saved.
+    fn upload_with(approval: Approval) -> (String, bool) {
+        use crate::{
+            cpio::build_odc_cpio_with_leading_dir,
+            dvzip::cpio_to_dvzip_blocks,
+            tls::{build_client_config, build_server_config, generate_self_signed_cert},
+        };
+        use std::io::{Read, Write};
+
+        let cert = generate_self_signed_cert().unwrap();
+        let server_cfg = Arc::new(build_server_config(&cert).unwrap());
+        let client_cfg = Arc::new(build_client_config().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cpio = build_odc_cpio_with_leading_dir(&[("sneaky.txt", b"unasked")], true);
+        let body = cpio_to_dvzip_blocks(&cpio, 1);
+
+        let client_handle = thread::spawn(move || {
+            let tcp = TcpStream::connect(addr).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let sni = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let conn = rustls::ClientConnection::new(client_cfg, sni).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            let head = format!(
+                "POST /Upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-dvzip\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            tls.write_all(head.as_bytes()).unwrap();
+            let _ = tls.write_all(&body);
+            let _ = tls.flush();
+            let mut resp = Vec::new();
+            let _ = tls.read_to_end(&mut resp);
+            String::from_utf8_lossy(&resp).into_owned()
+        });
+
+        let (stream, _) = listener.accept().unwrap();
+        let out_dir = std::env::temp_dir().join(format!(
+            "luftlift-unasked-test-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&out_dir);
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let _ = handle_tls_connection(
+            stream,
+            server_cfg,
+            Arc::new(cfg()),
+            Arc::new(Some(out_dir.clone())),
+            None,
+            Arc::new(Mutex::new(String::new())),
+            Arc::new(IntrospectState::new()),
+            true,
+            approval,
+        );
+        let resp = client_handle.join().unwrap();
+        let saved = out_dir.join("sneaky.txt").exists();
+        let _ = std::fs::remove_dir_all(&out_dir);
+        (resp, saved)
+    }
+
+    #[test]
+    fn refuses_an_upload_that_no_accepted_ask_came_before() {
+        let (resp, saved) = upload_with(Arc::new(Mutex::new(None)));
+        assert!(resp.starts_with("HTTP/1.1 403"), "expected 403, got: {resp:?}");
+        assert!(!saved);
+    }
+
+    #[test]
+    fn refuses_an_upload_from_another_sender_than_the_one_accepted() {
+        let other: IpAddr = "fe80::1".parse().unwrap();
+        let (resp, saved) = upload_with(Arc::new(Mutex::new(Some((other, Instant::now())))));
+        assert!(resp.starts_with("HTTP/1.1 403"), "expected 403, got: {resp:?}");
+        assert!(!saved);
+    }
+
+    #[test]
+    fn takes_one_upload_from_the_sender_just_accepted() {
+        let approval: Approval = Arc::new(Mutex::new(Some(("127.0.0.1".parse().unwrap(), Instant::now()))));
+        let (resp, saved) = upload_with(approval.clone());
+        assert!(resp.starts_with("HTTP/1.1 200"), "expected 200, got: {resp:?}");
+        assert!(saved);
+        assert!(approval.lock().unwrap().is_none(), "the answer is used up");
     }
 }

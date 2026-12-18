@@ -104,7 +104,12 @@ pub fn upload(folder: &Path, stats_folder: &Path, name: &str, size: u64, limit: 
     let mut request = request;
     let mut arrived = 0u64;
     let copied = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&partial)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Only the person who runs this may read what arrives, like what AirDrop saves.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&partial)?;
         let body = request.as_reader();
         let mut buffer = vec![0u8; CHUNK];
         loop {
@@ -136,6 +141,17 @@ pub fn upload(folder: &Path, stats_folder: &Path, name: &str, size: u64, limit: 
     }
 }
 
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    b.is_file() && a.len() == b.len() && a.modified().ok() == b.modified().ok()
+}
+
 /// A reader that counts what has been read through it.
 struct Counting<R> {
     inner: R,
@@ -154,7 +170,8 @@ impl<R: Read> Read for Counting<R> {
 pub fn download(folder: &Path, stats_folder: &Path, name: &str, ctx: &Ctx, request: Request) {
     let path = folder.join(name);
     let found = if name == safe_name(name) { fs::symlink_metadata(&path).ok().filter(|m| m.is_file()) } else { None };
-    let opened = found.as_ref().and_then(|_| File::open(&path).ok());
+    // The very file that was checked: not a link put in its place in between.
+    let opened = found.as_ref().and_then(|found| File::open(&path).ok().filter(|file| file.metadata().is_ok_and(|now| same_file(found, &now))));
     let (Some(found), Some(file)) = (found, opened) else {
         let _ = request.respond(Response::empty(StatusCode(404)).with_header(header("Cache-Control", "no-store")));
         return;

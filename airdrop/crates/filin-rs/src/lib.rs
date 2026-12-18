@@ -1602,7 +1602,8 @@ pub mod sync {
         ) {
             let eaw_period_tu = u64::from(self.presence_mode) * u64::from(self.aw_period_tu);
             self.last_update_us = rx_hw_time_us
-                .saturating_sub(tu_to_us(eaw_period_tu - u64::from(time_to_next_aw_tu)));
+                // A frame from the air may claim more than a whole period.
+                .saturating_sub(tu_to_us(eaw_period_tu.saturating_sub(u64::from(time_to_next_aw_tu))));
             self.aw_counter = aw_counter & 0xfffc;
         }
 
@@ -3593,6 +3594,11 @@ pub mod peers {
         }
     }
 
+    /// Peers kept at once. Anyone in radio range can send frames from as many
+    /// made-up addresses as they like; past this, new ones are ignored until
+    /// stale ones age out, so memory and the per-frame lookups stay bounded.
+    pub const MAX_PEERS: usize = 256;
+
     /// owl `struct awdl_peer_state` and its hashmap (owl/src/peers.c).
     #[derive(Debug, Default)]
     pub struct PeerTable {
@@ -3631,6 +3637,8 @@ pub mod peers {
                 peer.last_update_us = now_us;
                 peer.is_valid = peer.is_complete();
                 peer.is_valid && !was_valid
+            } else if self.peers.len() >= MAX_PEERS {
+                false
             } else {
                 let mut peer = Peer::new(addr);
                 peer.last_update_us = now_us;
@@ -3701,6 +3709,18 @@ pub mod peers {
             table.get_mut(&addr).unwrap().devclass = 1;
             assert!(table.touch(addr, 30)); // now complete -> valid transition
             assert!(table.get(&addr).unwrap().is_valid);
+        }
+
+        #[test]
+        fn keeps_no_more_than_max_peers() {
+            let mut table = PeerTable::new();
+            for n in 0..MAX_PEERS + 10 {
+                table.touch([0x02, 0, 0, 0, (n >> 8) as u8, n as u8], 1_000);
+            }
+            assert_eq!(table.len(), MAX_PEERS);
+            // One already known is still updated.
+            table.touch([0x02, 0, 0, 0, 0, 0], 2_000);
+            assert_eq!(table.get(&[0x02, 0, 0, 0, 0, 0]).unwrap().last_update_us, 2_000);
         }
 
         #[test]
@@ -10248,6 +10268,7 @@ pub mod introspect {
         match status {
             200 => "OK",
             400 => "Bad Request",
+            403 => "Forbidden",
             404 => "Not Found",
             _ => "OK",
         }
@@ -10285,6 +10306,30 @@ pub mod introspect {
             .expect("spawn filin-introspect thread")
     }
 
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
+    const MAX_BODY_BYTES: usize = 64 * 1024;
+
+    /// `localhost`, `127.0.0.1` or `[::1]`, with or without a port; a request
+    /// without a Host (HTTP/1.0 from a tool) is taken as local too.
+    pub fn is_loopback_host(host: &str) -> bool {
+        if host.is_empty() {
+            return true;
+        }
+        let name = match host.strip_prefix('[') {
+            Some(rest) => match rest.split_once(']') {
+                Some((inside, "")) => format!("[{inside}]"),
+                Some((inside, after)) if after.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) => format!("[{inside}]"),
+                _ => return false,
+            },
+            None => match host.split_once(':') {
+                Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name.to_string(),
+                Some(_) => return false,
+                None => host.to_string(),
+            },
+        };
+        ["localhost", "127.0.0.1", "[::1]"].contains(&name.to_ascii_lowercase().as_str())
+    }
+
     fn serve_loop(intro: Arc<Introspection>, listener: std::net::TcpListener) {
         for stream in listener.incoming() {
             let stream = match stream {
@@ -10314,6 +10359,8 @@ pub mod introspect {
     ) -> std::io::Result<()> {
         use std::io::{BufRead, BufReader, Read, Write};
 
+        // A client that sends nothing must not hold this one-at-a-time server.
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
         let mut reader = BufReader::new(&mut stream);
 
         // Request line: "METHOD TARGET HTTP/1.x"
@@ -10328,9 +10375,17 @@ pub mod introspect {
 
         // Headers: read until blank line, pick out Content-Length.
         let mut content_length: usize = 0;
+        let mut host = String::new();
+        let mut from_page = false;
+        let mut header_bytes = 0usize;
         loop {
             let mut header = String::new();
-            if reader.read_line(&mut header)? == 0 {
+            let n = reader.read_line(&mut header)?;
+            header_bytes += n;
+            if header_bytes > MAX_HEADER_BYTES {
+                return Ok(());
+            }
+            if n == 0 {
                 break;
             }
             let trimmed = header.trim_end_matches(['\r', '\n']);
@@ -10338,10 +10393,25 @@ pub mod introspect {
                 break;
             }
             if let Some((name, value)) = trimmed.split_once(':') {
-                if name.trim().eq_ignore_ascii_case("content-length") {
+                let name = name.trim();
+                if name.eq_ignore_ascii_case("content-length") {
                     content_length = value.trim().parse().unwrap_or(0);
+                } else if name.eq_ignore_ascii_case("host") {
+                    host = value.trim().to_string();
+                } else if name.eq_ignore_ascii_case("origin") || name.eq_ignore_ascii_case("sec-fetch-site") {
+                    from_page = true;
                 }
             }
+        }
+        if content_length > MAX_BODY_BYTES {
+            return Ok(());
+        }
+        // Only for tools on this computer, such as curl: a web page, or a
+        // site whose name points here (DNS rebinding), must not read the
+        // peers nearby or switch tracing on in this root process.
+        if from_page || !is_loopback_host(&host) {
+            stream.write_all(&format_response(&Response::text(403, "forbidden")))?;
+            return Ok(());
         }
 
         // Body (only POST /trace uses this, and it's tiny).
@@ -10570,6 +10640,18 @@ pub mod introspect {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn answers_only_tools_on_this_computer() {
+            assert!(super::is_loopback_host("localhost"));
+            assert!(super::is_loopback_host("127.0.0.1:9930"));
+            assert!(super::is_loopback_host("[::1]:9930"));
+            assert!(super::is_loopback_host(""));
+            assert!(!super::is_loopback_host("evil.example:9930"));
+            assert!(!super::is_loopback_host("localhost.evil.example"));
+            assert!(!super::is_loopback_host("localhost:"));
+            assert!(!super::is_loopback_host("[::1]é"));
+        }
 
         #[test]
         fn counters_start_at_zero_for_social_channels() {

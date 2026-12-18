@@ -52,6 +52,12 @@ function saveStats(): Plugin {
   const folder = fileURLToPath(new URL('./stats/', import.meta.url));
   const receive: Connect.NextHandleFunction = (request, response, next) => {
     if (request.method !== 'POST') return next();
+    // Our own pages post from the address they were served from; a page from another site may not.
+    const origin = request.headers.origin;
+    if (origin && URL.parse(origin)?.host !== String(request.headers.host ?? request.headers[':authority'] ?? '')) {
+      response.statusCode = 403;
+      return void response.end();
+    }
     let body = '';
     request.setEncoding('utf8');
     request.on('data', (chunk: string) => {
@@ -72,6 +78,27 @@ function saveStats(): Plugin {
     name: 'save-stats',
     configureServer: (server) => void server.middlewares.use('/stats', receive),
     configurePreviewServer: (server) => void server.middlewares.use('/stats', receive),
+  };
+}
+
+/**
+ * Headers for the local servers. Other sites may not frame the pages (the computer's Accept
+ * buttons must not be click-jacked), and a page does not tell where it was opened from, since
+ * the Wi-Fi addresses carry a key or a token.
+ */
+function protect(): Plugin {
+  const headers: Connect.NextHandleFunction = (_request, response, next) => {
+    response.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+    response.setHeader('X-Frame-Options', 'DENY');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    next();
+  };
+  return {
+    name: 'protect',
+    configureServer: (server) => void server.middlewares.use(headers),
+    configurePreviewServer: (server) => void server.middlewares.use(headers),
   };
 }
 
@@ -126,7 +153,7 @@ export default defineConfig(({ mode, command }) => ({
   // Relative paths, so the site works under any folder (for example GitHub Pages).
   base: './',
   // "phone" mode serves HTTPS with a self-signed certificate: iOS needs it for the camera.
-  plugins: [offline(mode !== 'phone'), saveStats(), ...(mode === 'phone' ? [wifi(), basicSsl()] : [])],
+  plugins: [offline(mode !== 'phone'), protect(), saveStats(), ...(mode === 'phone' ? [wifi(), basicSsl()] : [])],
   // The development server can read the project folder; keep what was shared out of it.
   server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/shared/**'] } },
   worker: { format: 'es' },
