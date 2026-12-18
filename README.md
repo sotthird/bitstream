@@ -126,6 +126,20 @@ iPhone, set AirDrop to **Everyone**, share, and pick **Bitstream**. Press **Acce
 Receiving only. Needs NetworkManager, systemd and a Wi-Fi card that can inject frames (tried on
 an Intel AX201). Remove with `sudo airdrop/uninstall.sh`.
 
+### From GNOME's top bar
+
+On GNOME 50 you can also receive from the menu with Wi-Fi, sound and battery, without
+`npm run phone` or a browser. After the install above:
+
+```bash
+gnome/install.sh   # without sudo, then log out and back in
+```
+
+Select **AirDrop** in the menu to start or stop. The computer leaves Wi-Fi for up to 3 minutes,
+the time left shows in the top bar, and a notification asks you to **Accept** or **Decline**.
+Files go to `shared/` as before. Remove it with `gnome/uninstall.sh`.
+
+
 ## Offline use
 
 A network is needed only to load the Receive page. To drop that need:
