@@ -1,7 +1,8 @@
 // The AirDrop tile in GNOME's top-right menu. It only does what the AirDrop web page
 // does: asks systemd to start and stop the one receiver service (airdrop/install.sh
 // allows that without a password), and answers the receiver's question through the
-// files in shared/.airdrop. It needs no server or browser.
+// files in shared/.airdrop. It needs no server or browser. What is accepted from here is
+// then moved to the Downloads folder.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -14,7 +15,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import {QuickToggle, SystemIndicator} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {ASK_SECONDS, UNIT, clock, describeFiles, parseAsk, subtitle, unitState} from './state.js';
+import {ASK_SECONDS, UNIT, clock, describeFiles, freeName, parseAsk, subtitle, unitState} from './state.js';
 
 const SYSTEMCTL = 'systemctl';
 
@@ -50,6 +51,9 @@ class AirDropIndicator extends SystemIndicator {
         this._ask = null;
         this._answered = '';
         this._before = null;
+        // Sizes of new files at the last look: one that has stopped growing has arrived.
+        this._sizes = new Map();
+        this._arriving = false;
         this._timer = 0;
         this._gone = false;
         this._busy = false;
@@ -102,7 +106,9 @@ class AirDropIndicator extends SystemIndicator {
             let ask = state === 'on' ? await this._pending() : null;
             if (ask?.id === this._answered)
                 ask = null;
-            const receiving = state === 'on' && await this._receiving();
+            // Also once the session has ended, for a file saved just before.
+            await this._collect(state === 'on' || state === 'starting' || state === 'stopping');
+            const receiving = state === 'on' && this._arriving;
             if (this._gone)
                 return;
             if (state === 'failed' && this._state !== 'failed')
@@ -132,8 +138,6 @@ class AirDropIndicator extends SystemIndicator {
         this._icon.visible = running || this._state === 'stopping';
         this._label.visible = this._state === 'on';
         this._label.text = clock(secondsLeft);
-        if (!running)
-            this._before = null;
 
         if (ask?.id !== this._ask?.id) {
             this._notification?.destroy();
@@ -176,20 +180,68 @@ class AirDropIndicator extends SystemIndicator {
         return names;
     }
 
-    /** True from Accept until a file that was not there before appears. */
-    async _receiving() {
+    /** Moves what has arrived since Accept from the shared folder to Downloads. */
+    async _collect(running) {
         if (!this._before)
-            return false;
-        const added = [...await this._names()].some(name => !this._before.has(name));
-        if (added)
+            return;
+        const moved = [];
+        let waiting = false;
+        for (const name of await this._names()) {
+            if (this._before.has(name))
+                continue;
+            const file = this._shared.get_child(name);
+            try {
+                const info = await file.query_info_async('standard::type,standard::size',
+                    Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, null);
+                if (info.get_file_type() !== Gio.FileType.REGULAR)
+                    continue;
+                if (this._sizes.get(name) !== info.get_size()) {
+                    this._sizes.set(name, info.get_size());
+                    waiting = true;
+                    continue;
+                }
+                moved.push(await this._moveToDownloads(file, name));
+                this._sizes.delete(name);
+                this._arriving = false;
+            } catch (error) {
+                // Left where it is, and not tried again.
+                logError(error);
+                this._before.add(name);
+                Main.notify('AirDrop', `${name} is still in ${this._shared.get_path()}: it could not be moved.`);
+            }
+        }
+        if (moved.length)
+            Main.notify('AirDrop', `Saved to Downloads: ${moved.join(', ')}`);
+        if (!running && !waiting) {
             this._before = null;
-        return !added;
+            this._arriving = false;
+            this._sizes.clear();
+        }
+    }
+
+    /** Answers with the name it has there, which differs if that one was taken. */
+    async _moveToDownloads(file, name) {
+        const path = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ??
+            GLib.build_filenamev([GLib.get_home_dir(), 'Downloads']);
+        const downloads = Gio.File.new_for_path(path);
+        GLib.mkdir_with_parents(path, 0o755);
+        const kept = freeName(name, candidate => downloads.get_child(candidate).query_exists(null));
+        // A program of its own, so that a move to another disk does not stall the desktop.
+        const mv = Gio.Subprocess.new(['mv', '-n', '--', file.get_path(), downloads.get_child(kept).get_path()],
+            Gio.SubprocessFlags.STDERR_SILENCE);
+        await mv.communicate_utf8_async(null, null);
+        if (!mv.get_successful() || file.query_exists(null))
+            throw new Error(`could not move ${name}`);
+        return kept;
     }
 
     async _answer(ask, accept) {
         this._answered = ask.id;
-        if (accept)
-            this._before = await this._names();
+        if (accept) {
+            // Kept from an earlier Accept, so that a file still arriving is not forgotten.
+            this._before ??= await this._names();
+            this._arriving = true;
+        }
         try {
             // Too late if the receiver has stopped waiting, or asks something else by now.
             if ((await this._pending())?.id !== ask.id)
@@ -199,7 +251,7 @@ class AirDropIndicator extends SystemIndicator {
                 new GLib.Bytes(new TextEncoder().encode(`${ask.id} ${accept ? 'accept' : 'decline'}`)),
                 null, false, Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null);
         } catch {
-            this._before = null;
+            this._arriving = false;
             Main.notify('AirDrop', 'Too late to answer. Send it again from the iPhone.');
         }
         await this._refresh();

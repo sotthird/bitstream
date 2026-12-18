@@ -10,5 +10,6 @@ export interface Ask {
 export declare function unitState(text: string, ready: boolean, nowMicros: number): { state: State; secondsLeft: number };
 export declare function parseAsk(text: string): Ask | null;
 export declare function describeFiles(files: Ask['files']): string;
+export declare function freeName(name: string, taken: (name: string) => boolean): string;
 export declare function clock(seconds: number): string;
 export declare function subtitle(state: State, secondsLeft: number, receiving: boolean, asking: boolean): string;

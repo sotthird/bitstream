@@ -1,6 +1,6 @@
 /** What the GNOME tile (gnome/) shows, worked out from what the system says. */
 import { describe, expect, it } from 'vitest';
-import { describeFiles, parseAsk, subtitle, unitState } from '../gnome/bitstream-airdrop@bitstream/state.js';
+import { describeFiles, freeName, parseAsk, subtitle, unitState } from '../gnome/bitstream-airdrop@bitstream/state.js';
 
 const show = (active: string, result = 'success') =>
   `LoadState=loaded\nActiveState=${active}\nResult=${result}\nActiveEnterTimestampMonotonic=1000000\n`;
@@ -32,5 +32,12 @@ describe('the AirDrop tile', () => {
     expect(ask.files[0]!.name).toHaveLength(80);
     expect(describeFiles(ask.files)).toMatch(/· 2\.5 MB$/);
     expect(describeFiles(Array.from({ length: 5 }, () => ({ name: 'a', size: 0 })))).toBe('a\na\na\nand 2 more');
+  });
+
+  it('never writes over a file that is already in Downloads', () => {
+    const taken = new Set(['a.jpg', 'a (2).jpg', '.env']);
+    expect(freeName('b.jpg', (n) => taken.has(n))).toBe('b.jpg');
+    expect(freeName('a.jpg', (n) => taken.has(n))).toBe('a (3).jpg');
+    expect(freeName('.env', (n) => taken.has(n))).toBe('.env (2)');
   });
 });

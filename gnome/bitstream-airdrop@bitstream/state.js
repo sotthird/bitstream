@@ -68,6 +68,16 @@ export function describeFiles(files) {
     return lines.join('\n') || 'Something with no name';
 }
 
+/** `name`, or "name (2)" and so on if it is taken: nothing is written over. */
+export function freeName(name, taken) {
+    const dot = name.lastIndexOf('.');
+    const [stem, ending] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    let candidate = name;
+    for (let n = 2; taken(candidate); n++)
+        candidate = `${stem} (${n})${ending}`;
+    return candidate;
+}
+
 export const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** The line under the tile's title. */

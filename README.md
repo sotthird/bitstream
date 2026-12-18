@@ -169,7 +169,8 @@ gnome/install.sh   # without sudo, then log out and back in
 
 Select **AirDrop** in the menu to start or stop. The computer leaves Wi-Fi for up to 3 minutes,
 the time left shows in the top bar, and a notification asks you to **Accept** or **Decline**.
-Files go to `shared/` as before. Remove it with `gnome/uninstall.sh`.
+What you accept from that notification is moved to your Downloads folder. After an update, run
+`gnome/install.sh` again and log out and back in. Remove it with `gnome/uninstall.sh`.
 
 
 ## Offline use
