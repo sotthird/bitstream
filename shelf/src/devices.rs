@@ -3,9 +3,12 @@
 //! A device asks to connect and the person at this computer says yes or no. A yes gives it a
 //! token that it keeps (so a refresh does not lose it) until the program stops. Sending is
 //! asked about each time: a device offers its files, and each is accepted or declined here.
-//! Everything is held in memory.
+//! Everything is held in memory, except the devices the person chose to trust: for those a
+//! hash of the token is written to a file, so they stay connected after a restart.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// An unanswered request is dropped after this long, in milliseconds.
@@ -17,6 +20,34 @@ const MAX_FILES: usize = 100;
 /// Requests waiting from one address: one device on the network must not
 /// take every place and keep the others out.
 const MAX_WAITING_PER_ADDRESS: usize = 2;
+const MAX_TRUSTED: usize = 32;
+
+/// A device that stays connected across restarts. Only a hash of its token is kept.
+#[derive(Clone, Serialize, Deserialize)]
+struct Trusted {
+    id: String,
+    name: String,
+    address: String,
+    hash: String,
+    /// Its files are taken without asking.
+    always: bool,
+}
+
+/// What the person at this computer is shown about a trusted device.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct TrustedDevice {
+    pub id: String,
+    pub name: String,
+    pub always: bool,
+}
+
+fn hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn load(path: &Path) -> Vec<Trusted> {
+    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -110,6 +141,9 @@ pub fn random_hex(bytes: usize) -> String {
 pub struct Devices {
     devices: Vec<Device>,
     offers: Vec<Offer>,
+    trusted: Vec<Trusted>,
+    /// Where the trusted devices are written; None keeps them in memory.
+    file: Option<PathBuf>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -121,7 +155,65 @@ pub struct Known {
 
 impl Devices {
     pub fn new(clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
-        Devices { devices: Vec::new(), offers: Vec::new(), clock }
+        Devices { devices: Vec::new(), offers: Vec::new(), trusted: Vec::new(), file: None, clock }
+    }
+
+    /// Reads the trusted devices from this file, and writes changes to them there.
+    pub fn with_trust(mut self, file: PathBuf) -> Self {
+        self.trusted = load(&file);
+        self.file = Some(file);
+        self
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.file else { return };
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            let partial = path.with_extension("part");
+            let _ = std::fs::remove_file(&partial);
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(&partial)?.write_all(&serde_json::to_vec(&self.trusted)?)?;
+            std::fs::rename(&partial, path)
+        };
+        if let Err(error) = write() {
+            eprintln!("Could not save the trusted devices: {error}");
+        }
+    }
+
+    /// Keeps a device that has just been accepted. False if it is not one.
+    pub fn trust(&mut self, id: &str, always: bool) -> bool {
+        let Some(device) = self.devices.iter().find(|d| d.id == id && d.state == State::Approved) else { return false };
+        let kept = Trusted { id: device.id.clone(), name: device.name.clone(), address: device.address.clone(), hash: hash(&device.token), always };
+        self.trusted.retain(|t| t.id != id);
+        if self.trusted.len() >= MAX_TRUSTED {
+            self.trusted.remove(0);
+        }
+        self.trusted.push(kept);
+        self.save();
+        true
+    }
+
+    pub fn trusted(&self) -> Vec<TrustedDevice> {
+        self.trusted.iter().map(|t| TrustedDevice { id: t.id.clone(), name: t.name.clone(), always: t.always }).collect()
+    }
+
+    /// Forgets a device altogether: it has to ask to connect again.
+    pub fn revoke(&mut self, id: &str) -> bool {
+        let before = self.trusted.len();
+        self.trusted.retain(|t| t.id != id);
+        if self.trusted.len() == before {
+            return false;
+        }
+        self.devices.retain(|d| d.id != id);
+        self.offers.retain(|o| o.device != id);
+        self.save();
+        true
     }
 
     fn now(&self) -> u64 {
@@ -181,6 +273,10 @@ impl Devices {
             .iter()
             .find(|d| d.state == State::Approved && same(token, &d.token))
             .map(|d| Known { id: d.id.clone(), name: d.name.clone(), address: d.address.clone() })
+            .or_else(|| {
+                let given = hash(token);
+                self.trusted.iter().find(|t| same(&given, &t.hash)).map(|t| Known { id: t.id.clone(), name: t.name.clone(), address: t.address.clone() })
+            })
     }
 
     /// A connected device offers files. Returns the offer's number, or None when not allowed.
@@ -190,12 +286,13 @@ impl Devices {
         if files.is_empty() || files.len() > MAX_FILES || files.iter().any(|f| f.name.is_empty() || f.name.encode_utf16().count() > 255 || f.size == 0) {
             return None;
         }
-        if self.offers.iter().filter(|o| o.state == State::Pending).count() >= MAX_WAITING {
+        let state = if self.trusted.iter().any(|t| t.id == device.id && t.always) { State::Approved } else { State::Pending };
+        if state == State::Pending && self.offers.iter().filter(|o| o.state == State::Pending).count() >= MAX_WAITING {
             return None;
         }
         let id = random_hex(12);
         let taken = vec![Taken::Free; files.len()];
-        self.offers.push(Offer { id: id.clone(), device: device.id, files, state: State::Pending, since: self.now(), taken });
+        self.offers.push(Offer { id: id.clone(), device: device.id, files, state, since: self.now(), taken });
         Some(id)
     }
 
@@ -214,11 +311,13 @@ impl Devices {
             .iter()
             .filter(|o| o.state == State::Pending)
             .map(|o| {
-                let device = self.devices.iter().find(|d| d.id == o.device);
+                let live = self.devices.iter().find(|d| d.id == o.device).map(|d| (d.name.clone(), d.address.clone()));
+                let kept = || self.trusted.iter().find(|t| t.id == o.device).map(|t| (t.name.clone(), t.address.clone()));
+                let (name, address) = live.or_else(kept).unwrap_or_else(|| ("Device".into(), String::new()));
                 AskedOffer {
                     id: o.id.clone(),
-                    name: device.map_or("Device".into(), |d| d.name.clone()),
-                    address: device.map_or(String::new(), |d| d.address.clone()),
+                    name,
+                    address,
                     files: o.files.clone(),
                 }
             })
@@ -387,5 +486,40 @@ mod tests {
         assert!(!valid_id("short"));
         assert!(!valid_id(&"G".repeat(32)));
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+    }
+
+    #[test]
+    fn keeps_a_trusted_device_across_restarts_until_it_is_revoked() {
+        let file = std::env::temp_dir().join(format!("bitstream-trust-{}.json", random_hex(8)));
+        let mut devices = plain().with_trust(file.clone());
+        let token = let_in(&mut devices, ID);
+        assert!(!devices.trust(&"b".repeat(32), false));
+        assert!(devices.trust(ID, false));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(&token));
+
+        let mut after = plain().with_trust(file.clone());
+        assert_eq!(after.by_token(&token).unwrap().name, "iPhone");
+        // Trusted to connect only: its files are still asked about.
+        let offer = after.offer(&token, vec![OfferFile { name: "a".into(), size: 1 }]).unwrap();
+        assert_eq!(after.offer_state(&offer, &token), Some(State::Pending));
+        assert_eq!(after.asks().offers[0].name, "iPhone");
+        // Knowing its number is not enough to get in.
+        assert_eq!(after.connect(ID, "iPhone", "x"), Some(State::Pending));
+        assert_eq!(after.status(ID), Some((State::Pending, None)));
+
+        assert!(after.revoke(ID));
+        assert!(after.by_token(&token).is_none());
+        assert!(plain().with_trust(file.clone()).by_token(&token).is_none());
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn takes_files_without_asking_only_when_told_to() {
+        let mut devices = plain();
+        let token = let_in(&mut devices, ID);
+        devices.trust(ID, true);
+        let offer = devices.offer(&token, vec![file("a", 1)]).unwrap();
+        assert_eq!(devices.offer_state(&offer, &token), Some(State::Approved));
+        assert!(devices.asks().offers.is_empty());
     }
 }

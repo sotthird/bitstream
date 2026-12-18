@@ -92,3 +92,26 @@ describe('AirDrop controls', () => {
     expect(await readFile(join(folder, '.airdrop', 'answer'), 'utf8')).toBe('12 accept');
   });
 });
+
+describe('Telling devices that the computer is leaving', () => {
+  it('counts down from a start, and ends with the session or a stop', async () => {
+    const handler = airdropHandler(folder, KEY, system);
+    const own = createServer(handler);
+    await new Promise<void>((resolve) => own.listen(0, '127.0.0.1', resolve));
+    const at = (own.address() as { port: number }).port;
+    const post = (path: string) =>
+      new Promise<number>((resolve) =>
+        request({ port: at, host: '127.0.0.1', method: 'POST', path: `${path}?key=${KEY}`, headers: { host: `localhost:${at}` } }, (r) => resolve(r.statusCode!)).end(),
+      );
+    expect(await handler.away()).toBe(0);
+    expect(await post('/start')).toBe(202);
+    unit = show('loaded', 'active');
+    expect(await handler.away()).toBe(180);
+    unit = show('loaded', 'inactive');
+    expect(await handler.away()).toBe(0);
+    await post('/start');
+    await post('/stop');
+    expect(await handler.away()).toBe(0);
+    own.close();
+  });
+});

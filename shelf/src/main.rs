@@ -30,12 +30,14 @@ const MAX_AT_ONCE: usize = 64;
 
 fn main() {
     let (mut shared, mut stats, mut name, mut public_port, mut limit) = (PathBuf::from("shared"), PathBuf::from("stats"), String::from("This computer"), 0u16, 2u64 * 1024 * 1024 * 1024);
+    let mut trust: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().unwrap_or_default();
         match flag.as_str() {
             "--shared" => shared = value.into(),
             "--stats" => stats = value.into(),
+            "--trust" => trust = Some(value.into()),
             "--name" => name = value.chars().take(40).collect(),
             "--public-port" => public_port = value.parse().unwrap_or(0),
             "--limit" => limit = value.parse().unwrap_or(limit),
@@ -68,7 +70,10 @@ fn main() {
         shared,
         stats,
         limit,
-        devices: Mutex::new(devices::Devices::new(clock)),
+        devices: Mutex::new(match trust {
+            Some(file) => devices::Devices::new(clock).with_trust(file),
+            None => devices::Devices::new(clock),
+        }),
         nodes: nodes::Nodes::start(devices::random_hex(8), name, public_port),
     });
 

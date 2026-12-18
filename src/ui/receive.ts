@@ -71,7 +71,30 @@ function measurements(): string {
 
 const awake = keepAwake(() => stream !== null);
 
+/** Shows which codes the camera is reading, so that aiming is not guesswork. */
+function outline(codes: { x: number; y: number }[][]): void {
+  const svg = $('outline');
+  // The same box and fit as the picture underneath.
+  svg.setAttribute('viewBox', `0 0 ${canvas.width} ${canvas.height}`);
+  svg.replaceChildren(
+    ...codes.map((corners) => {
+      const shape = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+      shape.setAttribute('points', corners.map(({ x, y }) => `${x},${y}`).join(' '));
+      return shape;
+    }),
+  );
+}
+
+/** What would help, if the transfer is going badly; null if it is not. */
+function advice(): string | null {
+  // Only a large file shows two codes, and both fit far better with the phone sideways.
+  if (receiver.blockSize >= 1600 && canvas.height > canvas.width) return 'Turn your phone sideways to catch both codes.';
+  const slow = performance.now() - tally.since > 6000 && receiver.stats.shown > 20 && receiver.stats.caught < 0.4;
+  return slow ? 'Reading poorly. On the computer, open Settings and move the slider towards Easier to scan.' : null;
+}
+
 function stop(): void {
+  outline([]);
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   cancelFrame();
@@ -193,6 +216,7 @@ function onScan(worker: Worker, reply: ScanReply): void {
   if (!stream) return;
   idle.push(worker);
   if ('error' in reply) return fail(reply.error);
+  outline(reply.outlines);
   const now = performance.now();
   const before = receiver.stats;
   let found = false;
@@ -219,9 +243,10 @@ function onScan(worker: Worker, reply: ScanReply): void {
   const rate = seconds > 1 ? ((receiver.progress - startedProgress) * receiver.totalLen) / seconds : 0;
   const left =
     rate > 0 ? `, about ${formatTime(((1 - receiver.progress) * receiver.totalLen) / rate)} left at ${formatSize(Math.round(rate))}/s` : '';
-  status.textContent = found
-    ? `${Math.floor(receiver.progress * 100)}% done${left}`
-    : `${Math.floor(receiver.progress * 100)}% done. Point back at the codes.`;
+  const help = advice();
+  status.textContent = !found
+    ? `${Math.floor(receiver.progress * 100)}% done. Point back at the codes.`
+    : `${Math.floor(receiver.progress * 100)}% done${left}${help ? `. ${help}` : ''}`;
   report(measurements());
 }
 
@@ -302,7 +327,7 @@ async function start(): Promise<void> {
   receiver.resume();
   tally = newTally();
   startedAt = 0;
-  status.textContent = 'Point at the codes on your computer. Turn your phone sideways if there are two.';
+  status.textContent = 'Point at the codes on your computer. A yellow outline shows what is being read.';
   awake();
   nextFrame();
 }
@@ -314,6 +339,7 @@ async function save(): Promise<void> {
   if (navigator.maxTouchPoints > 0 && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
+      status.textContent = `Done. ${file.name} is wherever you chose to save it: Files or Photos.`;
       return;
     } catch (error) {
       if ((error as Error).name === 'AbortError') return;
@@ -324,6 +350,7 @@ async function save(): Promise<void> {
   link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  status.textContent = `${file.name} is in your downloads.`;
 }
 
 startButton.addEventListener('click', () => void start());

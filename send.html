@@ -24,7 +24,7 @@
     <div class="card send-panel">
       <section class="choose-card">
         <label id="drop" class="drop">
-          <input id="file" type="file" class="visually-hidden">
+          <input id="file" type="file" class="visually-hidden" multiple>
           <span data-icon="inbox"></span>
           <strong>Drop a file to send it</strong>
           <span>or click to browse. Sending starts straight away.</span>
@@ -46,9 +46,11 @@
     <section class="card go-card" hidden>
       <p id="info" role="status"></p>
       <p id="holdHint" class="hint"></p>
+      <p id="notice" class="hint" role="status"></p>
       <div class="toolbar">
         <button id="toggle" class="primary big" disabled>Start sending</button>
         <button id="pause" hidden>Pause</button>
+        <button id="showLink" hidden>Phone not ready?</button>
         <button id="full" hidden>Full screen</button>
       </div>
     </section>
@@ -57,29 +59,12 @@
       <summary>Settings</summary>
       <label class="check"><input id="auto" type="checkbox" checked> Choose from the file size</label>
       <div id="manual" class="controls">
-        <label>Codes per frame
-          <select id="count">
-            <option value="1">1 (phone upright)</option>
-            <option value="2" selected>2 (phone sideways)</option>
-          </select>
-        </label>
-        <label>Data per code
-          <select id="block">
-            <option value="300">300 bytes (easiest to scan)</option>
-            <option value="600">600 bytes</option>
-            <option value="900">900 bytes</option>
-            <option value="1200">1200 bytes</option>
-            <option value="1500">1500 bytes</option>
-            <option value="2000">2000 bytes</option>
-            <option value="2900" selected>2900 bytes (densest)</option>
-          </select>
-        </label>
-        <label>Frames per second <output id="fpsValue">17</output>
-          <input id="fps" type="range" min="4" max="30" value="17">
+        <label>Easier to scan ↔ Faster
+          <input id="speed" type="range" min="1" max="5" value="4">
         </label>
       </div>
       <label class="check"><input id="original" type="checkbox"> Send the original image, without making it smaller</label>
-      <p class="hint">If the phone reads little or nothing, turn off the automatic choice and lower the data per code. Changing it restarts the transfer on the phone.</p>
+      <p class="hint">If the phone reads little or nothing, turn off the automatic choice and move the slider towards Easier to scan. Changing it restarts the transfer on the phone.</p>
     </details>
   </main>
   <script type="module" src="./src/ui/logo.ts"></script>

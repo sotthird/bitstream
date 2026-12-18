@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Starts Bitstream from inside the package, which is read-only: everything written goes to
+# the user's own folders.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export BITSTREAM_DATA=${BITSTREAM_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bitstream}
+mkdir -p "$BITSTREAM_DATA"
+cd "$here/app"
+vite() { "$here/node/bin/node" node_modules/vite/bin/vite.js "$@" --mode phone --configLoader runner --outDir "$BITSTREAM_DATA/dist"; }
+# Built at each start: the pages carry this computer's address, which may have changed.
+vite build --logLevel warn --emptyOutDir
+port=${BITSTREAM_PORT:-4173}
+if [ -z "${BITSTREAM_NO_BROWSER:-}" ] && command -v xdg-open >/dev/null; then
+  (sleep 2; xdg-open "https://localhost:$port/" >/dev/null 2>&1) &
+fi
+echo "Bitstream is running. Files arrive in ${BITSTREAM_SHARED:-$BITSTREAM_DATA/shared}. Press Ctrl+C to stop."
+exec "$here/node/bin/node" node_modules/vite/bin/vite.js preview --mode phone --configLoader runner --outDir "$BITSTREAM_DATA/dist" --host --port "$port" --strictPort

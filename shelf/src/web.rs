@@ -1,5 +1,5 @@
 //! The routes under /api/wifi/. For this computer (with the key): GET key, GET requests, POST
-//! answer. For any device: GET nodes, POST and GET connect. For a connected device (with its
+//! answer, GET trusted, POST revoke?id=, POST delete?name=, POST open. For any device: GET nodes, POST and GET connect. For a connected device (with its
 //! token): POST and GET offers. The shelf itself, GET files, POST files?name=&size=, GET
 //! file?name=, takes the key, or a token (and, to send, an accepted offer).
 //!
@@ -158,8 +158,37 @@ pub fn handle(app: &App, mut request: Request) {
             if kind != "connect" && kind != "offer" {
                 return send(request, Reply::Empty(400));
             }
-            let answered = app.devices.lock().unwrap().answer(&kind, &param("id"), param("accept") == "1");
+            let id = param("id");
+            let accept = param("accept") == "1";
+            let mut devices = app.devices.lock().unwrap();
+            let answered = devices.answer(&kind, &id, accept);
+            if answered && accept && kind == "connect" && param("trust") == "1" {
+                devices.trust(&id, param("always") == "1");
+            }
+            drop(devices);
             return send(request, Reply::Empty(if answered { 204 } else { 404 }));
+        }
+        "GET /trusted" => {
+            if !computer {
+                return send(request, Reply::Empty(403));
+            }
+            let trusted = app.devices.lock().unwrap().trusted();
+            return send(request, Reply::Json(200, serde_json::to_value(trusted).unwrap()));
+        }
+        "POST /revoke" => {
+            if !computer {
+                return send(request, Reply::Empty(403));
+            }
+            let revoked = app.devices.lock().unwrap().revoke(&param("id"));
+            return send(request, Reply::Empty(if revoked { 204 } else { 404 }));
+        }
+        // These change what is on this computer, so the key alone is not enough.
+        "POST /delete" | "POST /open" => {
+            if !computer || !ctx.local {
+                return send(request, Reply::Empty(403));
+            }
+            let done = if route == "POST /delete" { files::delete(&app.shared, &param("name")) } else { files::open(&app.shared) };
+            return send(request, Reply::Empty(if done { 204 } else { 404 }));
         }
         _ => {}
     }

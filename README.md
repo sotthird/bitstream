@@ -61,7 +61,8 @@ camera. The first run takes a minute to fetch crates.
 **By QR code**
 
 1. On the computer, open the `Local:` address from the terminal and select **Send**.
-2. Scan the code with the iPhone's Camera app. Both devices need the same Wi-Fi for this.
+2. Scan the code with the iPhone's Camera app. Both devices need the same Wi-Fi for this. The
+   terminal also shows a code that opens Bitstream on the phone.
 3. On the phone, tap **Start camera** and hold it in landscape.
 4. On the computer, choose a file, or paste text and select **Send text**, then **Start sending**.
 5. When it finishes, tap **Save file** on the phone. Text shows with **Copy to clipboard**.
@@ -78,8 +79,39 @@ camera. The first run takes a minute to fetch crates.
    refreshes until `npm run phone` restarts.
 3. When the phone sends files, the computer names the device and files and waits for **Accept**.
 
+When accepting a device, you can **trust** it, so that it stays connected after a restart, and
+separately let it **send files without asking**. Leave that off unless the phone is only yours:
+whoever holds it can then put files on your computer. **Trusted devices** lists them, each with
+**Remove**. Only a hash of each token is stored, in `~/.config/bitstream/trusted.json`.
+
+On the computer you can also delete shared files and open their folder. To keep them elsewhere,
+start with `BITSTREAM_SHARED=~/Downloads/Bitstream npm run phone`, and give AirDrop the same
+folder with `sudo BITSTREAM_SHARED=/full/path airdrop/install.sh`.
+
 The phone sends up to three files at once. Computers find each other by multicast on UDP port
 47777; if your network blocks it, only the computer you opened is listed.
+
+## Ending the certificate warning (optional)
+
+```bash
+npm run cert
+```
+
+This makes a certificate authority on your computer and prints how to trust it on the iPhone.
+It can only vouch for `localhost`, `.local` names and private network addresses, so its key
+cannot be used to impersonate a web site. Still keep `~/.config/bitstream/ca/ca.key` private:
+whoever has it could pose as a device on your network to that phone. Undo with
+`npm run cert -- remove`, and remove the profile from the iPhone.
+
+## One download for Linux (optional)
+
+```bash
+npm run package
+```
+
+This puts Node, the pages and the Wi-Fi server into `build/Bitstream.AppDir`, or a single
+AppImage if `appimagetool` is installed. Whoever runs it needs no Node or Rust, only
+`openssl`. AirDrop is not included.
 
 ## Image and file handling
 

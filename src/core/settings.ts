@@ -7,6 +7,15 @@ export interface Settings {
   fps: number;
 }
 
+/** What the slider on the Send page offers, from easiest to scan to fastest. */
+export const SPEEDS: readonly Settings[] = [
+  { count: 1, block: 300, fps: 6 },
+  { count: 1, block: 600, fps: 8 },
+  { count: 1, block: 1500, fps: 10 },
+  { count: 2, block: 2000, fps: 14 },
+  { count: 2, block: 2900, fps: 17 },
+];
+
 /** A file this small fits one code, which then never has to change. */
 export const STILL_LIMIT = 900;
 
