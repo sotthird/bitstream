@@ -46,7 +46,42 @@
 | Speed | About 80 KB/s | Network speed | AirDrop speed |
 | Platform | iOS Safari | iPhone | Linux, experimental |
 
-## Quick start
+## Install
+
+For Linux (x86_64) and an iPhone. Nothing is installed on the phone.
+
+```bash
+curl -fsSL https://github.com/sotthird/bitstream/releases/latest/download/install.sh | sh
+```
+
+Then start **Bitstream** from your applications, or run `bitstream`. Your browser opens, and the
+terminal shows a code: scan it with the iPhone's camera. Both need to be on the same Wi-Fi.
+
+- The first time, Safari and your browser warn about the certificate, because your computer made
+  it itself. Choose **Show Details**, then **visit this website** (to stop this, see below).
+- Files arrive in `~/Downloads/Bitstream`.
+- `bitstream update` installs a newer release. `bitstream uninstall` removes it and keeps your files.
+- You need `openssl` and `curl`, which almost every Linux already has.
+
+**If the phone cannot open the page**, your firewall is probably blocking it. With `ufw`:
+
+```bash
+sudo ufw allow 4173/tcp    # the pages
+sudo ufw allow 47777/udp   # optional: finding other computers running Bitstream
+```
+
+Some guest and office networks stop devices from reaching each other; try another network.
+
+While the repository is private, the command above does not work. Download with the GitHub CLI:
+
+```bash
+gh release download --repo sotthird/bitstream
+BITSTREAM_ARCHIVE="$PWD/bitstream-linux-x64.tar.gz" sh install.sh
+```
+
+**Supported:** Linux x86_64 with an iPhone (Safari). Android, Windows and macOS are not supported.
+
+## Run from source
 
 You need Node.js 22, Rust (`cargo`) and an iPhone with Safari.
 
@@ -94,7 +129,7 @@ The phone sends up to three files at once. Computers find each other by multicas
 ## Ending the certificate warning (optional)
 
 ```bash
-npm run cert
+bitstream cert      # from a source checkout: npm run cert
 ```
 
 This makes a certificate authority on your computer and prints how to trust it on the iPhone.
@@ -103,15 +138,10 @@ cannot be used to impersonate a web site. Still keep `~/.config/bitstream/ca/ca.
 whoever has it could pose as a device on your network to that phone. Undo with
 `npm run cert -- remove`, and remove the profile from the iPhone.
 
-## One download for Linux (optional)
+## Privacy
 
-```bash
-npm run package
-```
-
-This puts Node, the pages and the Wi-Fi server into `build/Bitstream.AppDir`, or a single
-AppImage if `appimagetool` is installed. Whoever runs it needs no Node or Rust, only
-`openssl`. AirDrop is not included.
+Bitstream does not contact the internet or collect anything. Recording how long transfers take,
+in a file on your own computer, is off unless you start with `BITSTREAM_STATS=1`.
 
 ## Image and file handling
 
@@ -137,6 +167,11 @@ not yet measured):
 That is about 80 KB/s. Screen, camera, lighting and a steady hand change the result.
 
 ## AirDrop (Linux, experimental)
+
+Not part of the releases: it is built from source, and runs as root without an independent
+security review (see [SECURITY.md](SECURITY.md)). AirDrop is a trademark of Apple Inc.
+Bitstream is not affiliated with or endorsed by Apple, and uses a reverse-engineered protocol
+that any iOS update may break.
 
 The computer receives from an iPhone by AirDrop. Files go to `shared/` and appear on the Wi-Fi
 page.
@@ -194,6 +229,7 @@ npm run typecheck
 npm run build              # site into dist/
 npm run build:shelf        # Wi-Fi shelf (npm run phone does this)
 npm run build:wasm         # Rust core; needs the wasm32-unknown-unknown target, clang and llvm
+npm run package            # the release download, into build/
 ```
 
 ## License

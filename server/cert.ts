@@ -5,7 +5,7 @@
  * Run `npm run cert` to make it, and `npm run cert -- remove` to delete it.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configFolder } from './paths.ts';
@@ -50,6 +50,23 @@ export function issueCertificate(lan: string, folder = authorityFolder()): { key
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/**
+ * The certificate used without an authority. The browser warns about it once; it is kept, so
+ * that it does not warn again at every start, and made anew when the address changes.
+ */
+export function selfSigned(lan: string, folder = join(configFolder(), 'self')): { key: Buffer; cert: Buffer } {
+  const [key, cert, made] = [join(folder, 'key'), join(folder, 'crt'), join(folder, 'for')];
+  const names = `DNS:localhost,IP:127.0.0.1${lan ? `,IP:${lan}` : ''}`;
+  const fresh = existsSync(made) && readFileSync(made, 'utf8') === names && Date.now() - statSync(made).mtimeMs < 300 * 86_400_000;
+  if (!fresh) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    openssl(['req', '-x509', ...KEY_TYPE, '-days', '397', '-keyout', key, '-out', cert, '-subj', '/CN=localhost',
+      '-addext', `subjectAltName=${names}`, '-addext', 'extendedKeyUsage=serverAuth']);
+    writeFileSync(made, names);
+  }
+  return { key: readFileSync(key), cert: readFileSync(cert) };
 }
 
 /** What `npm run cert` does: makes the authority, or with "remove" deletes it. */

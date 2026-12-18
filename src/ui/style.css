@@ -102,6 +102,8 @@ input[type='range'], input[type='checkbox'] { accent-color: var(--accent); }
 .route.send { background: var(--signal); border-color: var(--signal); color: #05061a; }
 .route.light { background: #fff; border-color: #fff; color: #05061a; }
 .route:hover .icon { animation: nudge 0.45s ease; }
+/* A release has no AirDrop tile: the other three share the row. */
+@media (min-width: 761px) { .routes:has(> [hidden]) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 760px) {
   .home { gap: 20px; padding: 28px 0 20px; }
   .hero { grid-template-columns: minmax(0, 1fr); gap: 8px; }

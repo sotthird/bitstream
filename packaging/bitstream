@@ -1,0 +1,31 @@
+#!/bin/sh
+# The bitstream command of an installed release.
+set -eu
+here=$(dirname "$(dirname "$(readlink -f "$0")")")
+node=$here/node/bin/node
+case "${1:-}" in
+  '' | --no-browser) exec "$node" "$here/lib/serve.mjs" "$@" ;;
+  cert) exec "$node" "$here/lib/serve.mjs" cert "${2:-}" ;;
+  version | --version) cat "$here/VERSION" ;;
+  update) curl -fsSL https://github.com/sotthird/bitstream/releases/latest/download/install.sh | sh ;;
+  uninstall)
+    [ "$(basename "$here")" = bitstream-app ] || { echo "not an installed copy: $here" >&2; exit 2; }
+    share=${XDG_DATA_HOME:-$HOME/.local/share}
+    rm -f "$HOME/.local/bin/bitstream" "$share/applications/bitstream.desktop"
+    rm -rf "$here"
+    echo "Removed. Your files, and the settings in ~/.config/bitstream, are kept."
+    ;;
+  *)
+    cat <<'HELP'
+bitstream                 start, and open it in the browser
+bitstream --no-browser    start only
+bitstream cert [remove]   end the phone's certificate warning (see the README)
+bitstream update          install the newest release
+bitstream uninstall       remove the program, keeping your files
+bitstream version
+
+Set BITSTREAM_SHARED (folder for files), BITSTREAM_PORT (default 4173) or
+BITSTREAM_STATS=1 (record transfer figures on this computer) before starting.
+HELP
+    ;;
+esac

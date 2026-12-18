@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Bitstream
-Comment=Move files between your computer and your phone, with no cloud
-Exec=AppRun
-Icon=bitstream
-Terminal=true
-Categories=Network;FileTransfer;
