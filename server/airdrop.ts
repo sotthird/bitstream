@@ -75,9 +75,25 @@ async function pending(folder: string): Promise<AirdropAsk | undefined> {
   }
 }
 
-/** Handles what is under /api/airdrop/: GET status, POST start, POST stop, POST answer?id=&accept=. */
-export function airdropHandler(folder: string, key: string, system: System = linux) {
-  return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+/**
+ * Handles what is under /api/airdrop/: GET status, POST start, POST stop, POST answer?id=&accept=.
+ * `away` says how many seconds connected devices should expect this computer to be off Wi-Fi.
+ */
+export function airdropHandler(folder: string, key: string, system: System = linux, warnMs = 0) {
+  /** When the session last started here runs out, or 0. */
+  let awayUntil = 0;
+  let leaving = false;
+
+  /** Asked by connected devices, which may still be on the network just before it goes. */
+  async function away(): Promise<number> {
+    const left = Math.round((awayUntil - Date.now()) / 1000);
+    if (left <= 0) return 0;
+    // A session ends early when its file has arrived.
+    if (!leaving && ['off', 'failed', 'missing'].includes((await airdropStatus(system)).state)) awayUntil = 0;
+    return awayUntil ? left : 0;
+  }
+
+  const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const url = new URL(request.url ?? '/', 'http://unused');
     const route = `${request.method} ${url.pathname}`;
     const reply = (status: number, body?: unknown) => {
@@ -102,7 +118,22 @@ export function airdropHandler(folder: string, key: string, system: System = lin
       }
       if (route === 'POST /start' || route === 'POST /stop') {
         // Without --no-block the answer would wait for Wi-Fi to come back.
-        await system.systemctl([url.pathname.slice(1), '--no-block', UNIT]);
+        const verb = url.pathname.slice(1);
+        if (verb === 'start') {
+          awayUntil = Date.now() + warnMs + LIMIT_SECONDS * 1000;
+          leaving = true;
+          // Time for connected devices to hear of it while the network is still there.
+          await new Promise((resolve) => setTimeout(resolve, warnMs));
+        }
+        try {
+          await system.systemctl([verb, '--no-block', UNIT]);
+        } catch (error) {
+          awayUntil = 0;
+          throw error;
+        } finally {
+          leaving = false;
+        }
+        if (verb === 'stop') awayUntil = 0;
         return reply(202);
       }
       reply(404);
@@ -110,4 +141,5 @@ export function airdropHandler(folder: string, key: string, system: System = lin
       reply(500);
     }
   };
+  return Object.assign(handle, { away });
 }

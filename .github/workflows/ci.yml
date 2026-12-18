@@ -1,0 +1,23 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The Wi-Fi tests run against the built program.
+      - run: npm run build:shelf
+      - run: npm run typecheck
+      - run: npm test
+      - run: cargo test --locked --manifest-path shelf/Cargo.toml
+      - run: cargo test --locked --manifest-path airdrop/Cargo.toml

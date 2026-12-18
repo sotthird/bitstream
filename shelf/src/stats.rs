@@ -38,6 +38,9 @@ pub fn iso(milliseconds: u128) -> String {
 }
 
 pub fn record(folder: &Path, transfer: &Transfer) {
+    if folder.as_os_str().is_empty() {
+        return;
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let line = json!({
         "savedAt": iso(now),

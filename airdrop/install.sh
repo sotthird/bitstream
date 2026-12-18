@@ -21,6 +21,8 @@ for d in /sys/class/net/*/phy80211; do
 done
 [ -n "$iface" ] || { echo "no Wi-Fi card found" >&2; exit 2; }
 
+# Where received files go: the folder the pages show. Set BITSTREAM_SHARED to match npm run phone.
+shared=${BITSTREAM_SHARED:-$project/shared}
 dest=/usr/local/libexec/bitstream-airdrop
 systemctl stop bitstream-airdrop.service 2>/dev/null || true
 # Everything the service runs as root is root's own copy.
@@ -46,7 +48,7 @@ After=NetworkManager.service
 
 [Service]
 Environment="RECEIVER_USER=$user" "RECEIVER_NAME=Bitstream" "WIFI_IFACE=$iface"
-Environment="OUTPUT_DIR=$project/shared" "CONFIRM_INCOMING=1"
+Environment="OUTPUT_DIR=$shared" "CONFIRM_INCOMING=1"
 Environment="BIN_DIR=$dest" "LUFTLIFT_BIN=$dest/luftlift"
 ExecStart=/bin/bash $dest/airdropd.sh
 ExecStopPost=/bin/bash $dest/giveback.sh
@@ -68,4 +70,4 @@ polkit.addRule(function(action, subject) {
 });
 RULE
 systemctl daemon-reload
-echo "installed: receiving for $user on $iface into $project/shared"
+echo "installed: receiving for $user on $iface into $shared"

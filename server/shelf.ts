@@ -18,6 +18,8 @@ export interface ShelfOptions {
   /** What this computer is called to the others. */
   name: string;
   key: string;
+  /** File that remembers the trusted devices. */
+  trust?: string;
   /** Bytes allowed for one file. */
   limit?: number;
   binary?: string;
@@ -40,6 +42,7 @@ export function startShelf(options: ShelfOptions) {
       return Promise.resolve();
     }
     const args = ['--shared', options.shared, '--stats', options.stats, '--name', options.name, '--public-port', String(publicPort)];
+    if (options.trust) args.push('--trust', options.trust);
     if (options.limit) args.push('--limit', String(options.limit));
     child = spawn(binary, args, {
       env: { ...process.env, BITSTREAM_SECRET: secret, BITSTREAM_KEY: options.key },
@@ -105,7 +108,11 @@ export function startShelf(options: ShelfOptions) {
       if (!response.writableFinished) upstream.destroy();
     });
     request.on('error', () => upstream.destroy());
-    request.pipe(upstream);
+    request.on('aborted', () => upstream.destroy());
+    // Over HTTP/2 a cancelled upload also "ends": ending it here would leave the program
+    // waiting for the rest, with the part that arrived left on disk.
+    request.pipe(upstream, { end: false });
+    request.on('end', () => (request.aborted ? upstream.destroy() : upstream.end()));
   }
 
   return { start, stop, handle, running: () => port !== 0 };

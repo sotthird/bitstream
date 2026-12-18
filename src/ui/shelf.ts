@@ -78,6 +78,38 @@ export function whenLost(callback: () => void): void {
   onLost = callback;
 }
 
+/** True while the computer is known to be off the network, so that it is not reported as lost. */
+let away = false;
+export function setAway(value: boolean): void {
+  away = value;
+}
+
+/** Every file in turn, a moment apart: browsers drop downloads that start at once. */
+async function downloadAll(): Promise<void> {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('#files a')) {
+    link.click();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+}
+document.getElementById('all')?.addEventListener('click', () => void downloadAll());
+document.getElementById('openFolder')?.addEventListener('click', () => void fetch(api('wifi/open'), { method: 'POST' }).catch(() => null));
+
+/** Deleting is for the person at the computer, and asks first: there is no bringing it back. */
+function deleteButton(name: string, redraw: () => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'delete';
+  button.setAttribute('aria-label', `Delete ${name}`);
+  button.append(icon('decline'));
+  button.addEventListener('click', async () => {
+    if (!confirm(`Delete ${name} from this computer? This cannot be undone.`)) return;
+    const reply = await fetch(api('wifi/delete', { name }), { method: 'POST' }).catch(() => null);
+    if (reply?.ok) redraw();
+    else alert(`${name} could not be deleted.`);
+  });
+  return button;
+}
+
 let listed = '';
 /** Names already seen, so that what arrives afterwards can be pointed out. */
 let known: Set<string> | null = null;
@@ -94,6 +126,7 @@ export async function refreshFiles(source: Element): Promise<string[]> {
     return [];
   }
   if (!reply?.ok) {
+    if (away) return [];
     status.textContent =
       reply?.status === 403
         ? 'The server was restarted. Reload this page.'
@@ -126,11 +159,16 @@ export async function refreshFiles(source: Element): Promise<string[]> {
       link.classList.toggle('new', fresh.has(name));
       const item = document.createElement('li');
       item.append(link);
+      if (key) item.append(deleteButton(name, () => void refreshFiles(source)));
       if (added.includes(name)) arriving.push(item);
       return item;
     }),
   );
   slideIn(arriving);
+  const all = document.getElementById('all');
+  if (all) all.hidden = shared.length < 2;
+  const folder = document.getElementById('openFolder');
+  if (folder) folder.hidden = !key;
   if (arriving[0]) fly(source, arriving[0]);
   return added;
 }

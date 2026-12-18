@@ -23,6 +23,9 @@
 
     <p id="status" class="status" role="status">Connecting…</p>
 
+    <p id="away" class="status" role="status" hidden></p>
+    <button id="notify" type="button" hidden>Notify me when a device asks</button>
+
     <div id="asks" class="asks" hidden></div>
 
     <section id="nodesCard" class="card" hidden>
@@ -39,6 +42,12 @@
           <canvas id="code" role="img" aria-label="Code that opens this page on your iPhone"></canvas>
           <details><summary>Show the link instead</summary><a id="link"></a></details>
         </section>
+
+        <section id="trustedCard" class="card" hidden>
+          <h2 data-icon="done">Trusted devices</h2>
+          <p class="hint">These stay connected after a restart.</p>
+          <ul id="trusted" class="files nodes"></ul>
+        </section>
       </div>
 
       <div class="column">
@@ -51,13 +60,18 @@
           </label>
           <progress id="progress" max="1" value="0" hidden></progress>
           <p id="uploadInfo" class="hint" role="status"></p>
+          <button id="cancel" type="button" hidden>Cancel</button>
         </section>
 
         <section class="card">
           <h2 data-icon="download">Shared files</h2>
           <p id="empty" class="hint">Nothing here yet. Files you add or receive show up here.</p>
           <ul id="files" class="files"></ul>
-          <p class="hint">Tap a file to download it. They stay in the <code>shared</code> folder on the computer until you delete them there.</p>
+          <div class="toolbar">
+            <button id="all" type="button" hidden>Download all</button>
+            <button id="openFolder" type="button" hidden>Open folder</button>
+          </div>
+          <p class="hint">Tap a file to download it. They stay in the <code>shared</code> folder on the computer until you delete them.</p>
         </section>
       </div>
     </div>

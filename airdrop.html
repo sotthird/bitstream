@@ -54,7 +54,11 @@
           <h2 data-icon="download">Shared files</h2>
           <p id="empty" class="hint">Nothing here yet. Files you receive show up here.</p>
           <ul id="files" class="files"></ul>
-          <p class="hint">Click a file to download it. They stay in the <code>shared</code> folder on the computer until you delete them there.</p>
+          <div class="toolbar">
+            <button id="all" type="button" hidden>Download all</button>
+            <button id="openFolder" type="button" hidden>Open folder</button>
+          </div>
+          <p class="hint">Click a file to download it. They stay in the <code>shared</code> folder on the computer until you delete them.</p>
         </section>
       </div>
     </div>

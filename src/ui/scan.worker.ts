@@ -2,7 +2,9 @@
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
-export type ScanReply = { codes: Uint8Array[]; rescued: boolean; ms: number } | { error: string };
+type Point = { x: number; y: number };
+/** `outlines` are the corners of each code found, in the frame's pixels. */
+export type ScanReply = { codes: Uint8Array[]; outlines: Point[][]; rescued: boolean; ms: number } | { error: string };
 
 // Serve the decoder from this site, not the library's default CDN, so it works offline.
 prepareZXingModule({ overrides: { locateFile: () => wasmUrl } });
@@ -28,7 +30,8 @@ onmessage = async ({ data }: MessageEvent<ImageData>) => {
       results = await scan(data, true);
       rescued = results.length > 0;
     }
-    postMessage({ codes: results.map((r) => r.bytes), rescued, ms: performance.now() - began } satisfies ScanReply);
+    const outlines = results.map(({ position: p }) => [p.topLeft, p.topRight, p.bottomRight, p.bottomLeft]);
+    postMessage({ codes: results.map((r) => r.bytes), outlines, rescued, ms: performance.now() - began } satisfies ScanReply);
   } catch (error) {
     postMessage({ error: (error as Error).message } satisfies ScanReply);
   }

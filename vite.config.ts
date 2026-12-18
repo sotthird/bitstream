@@ -1,12 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { Server } from 'node:http';
-import { hostname, networkInterfaces } from 'node:os';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import basicSsl from '@vitejs/plugin-basic-ssl';
-import { defineConfig, type Connect, type Plugin } from 'vite';
-import { airdropHandler } from './server/airdrop.ts';
-import { startShelf } from './server/shelf.ts';
-import { appendStat } from './server/stats.ts';
+import { defineConfig, type Plugin } from 'vite';
+import { createApp, protect, saveStats } from './server/app.ts';
+import { issueCertificate } from './server/cert.ts';
+import { lanAddress } from './server/network.ts';
+import { terminalQr } from './server/terminal-qr.ts';
+import { qrModules } from './src/core/qr.ts';
+import { loadRust } from './src/core/rust.ts';
 
 /**
  * The worker for `npm run phone`, where nothing is cached: Safari can send uploads empty
@@ -16,6 +20,14 @@ const NO_CACHE = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 `;
+
+/** Where shared files and figures go: the project folder, unless told otherwise. */
+const DATA = process.env.BITSTREAM_DATA || fileURLToPath(new URL('./', import.meta.url));
+const SHARED = process.env.BITSTREAM_SHARED || join(DATA, 'shared');
+/** Transfer figures are recorded only when asked for. */
+const STATS = process.env.BITSTREAM_STATS === '1' ? join(DATA, 'stats') : null;
+/** Set below once the mode is known: only "phone" runs the Wi-Fi server. */
+const PHONE = { enabled: false };
 
 /** Writes sw.js listing every built file, so a hosted site works offline once visited. */
 function offline(cache: boolean): Plugin {
@@ -44,121 +56,80 @@ self.addEventListener('fetch', (e) => {
   };
 }
 
-/**
- * Appends the figures the phone posts after a transfer to stats/transfers.jsonl. Part of
- * the local servers only: anyone on the network can post, so entries are small and checked.
- */
-function saveStats(): Plugin {
-  const folder = fileURLToPath(new URL('./stats/', import.meta.url));
-  const receive: Connect.NextHandleFunction = (request, response, next) => {
-    if (request.method !== 'POST') return next();
-    // Our own pages post from the address they were served from; a page from another site may not.
-    const origin = request.headers.origin;
-    if (origin && URL.parse(origin)?.host !== String(request.headers.host ?? request.headers[':authority'] ?? '')) {
-      response.statusCode = 403;
-      return void response.end();
-    }
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (chunk: string) => {
-      body += chunk;
-      if (body.length > 10_000) request.destroy();
-    });
-    request.on('end', () => {
-      try {
-        appendStat(folder, JSON.parse(body));
-        response.statusCode = 204;
-      } catch {
-        response.statusCode = 400;
-      }
-      response.end();
-    });
-  };
-  return {
-    name: 'save-stats',
-    configureServer: (server) => void server.middlewares.use('/stats', receive),
-    configurePreviewServer: (server) => void server.middlewares.use('/stats', receive),
-  };
-}
-
-/**
- * Headers for the local servers. Other sites may not frame the pages (the computer's Accept
- * buttons must not be click-jacked), and a page does not tell where it was opened from, since
- * the Wi-Fi addresses carry a key or a token.
- */
-function protect(): Plugin {
-  const headers: Connect.NextHandleFunction = (_request, response, next) => {
-    response.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
-    response.setHeader('X-Frame-Options', 'DENY');
-    response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Referrer-Policy', 'no-referrer');
-    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-    next();
-  };
-  return {
-    name: 'protect',
-    configureServer: (server) => void server.middlewares.use(headers),
-    configurePreviewServer: (server) => void server.middlewares.use(headers),
-  };
-}
-
-/**
- * The shared shelf behind the Wi-Fi page, a program in Rust (shelf/) that this passes requests
- * to (server/shelf.ts), and the AirDrop page that fills the shelf (server/airdrop.ts).
- */
-function wifi(): Plugin {
+/** The same server features as a release (server/app.ts), on Vite's preview server. */
+function wifi(ca: Buffer | undefined): Plugin {
   return {
     name: 'wifi',
+    configureServer: (server) => {
+      server.middlewares.use(protect);
+      if (STATS) server.middlewares.use('/stats', saveStats(STATS));
+    },
     configurePreviewServer(server) {
-      const stats = fileURLToPath(new URL('./stats/', import.meta.url));
-      const shared = fileURLToPath(new URL('./shared/', import.meta.url));
-      const key = randomBytes(16).toString('hex');
-      const shelf = startShelf({ shared, stats, name: hostname().slice(0, 40), key });
-      server.middlewares.use('/api/wifi', (request, response) => shelf.handle(request, response));
-      const airdrop = airdropHandler(shared, key);
-      server.middlewares.use('/api/airdrop', (request, response) => void airdrop(request, response));
-      const http = server.httpServer as Server;
-      // The shelf tells the other computers which port the pages are on, so it starts once that is known.
-      const begin = () => void shelf.start((http.address() as { port: number }).port);
-      if (http.listening) begin();
-      else http.once('listening', begin);
-      http.once('close', shelf.stop);
-      process.once('exit', shelf.stop);
-      // Node gives a request five minutes; a large file over a weak signal takes longer.
-      http.requestTimeout = 60 * 60 * 1000;
-      // HTTP/2 lets a sender have only 64 KB in flight at first, which on Wi-Fi caps an upload well
-      // below what the air allows. Phones send several files at once, so give each connection room.
-      http.on('session', (session: { setLocalWindowSize?: (size: number) => void }) => session.setLocalWindowSize?.(16 * 1024 * 1024));
+      server.middlewares.use(protect);
+      if (!ca && !PHONE.enabled) return;
+      const app = createApp({ shared: SHARED, stats: STATS, ca, airdrop: true });
+      for (const [path, handler] of app.routes) server.middlewares.use(path, handler);
+      app.attach(server.httpServer as Server, (port) => void printCode(port));
     },
   };
 }
 
-/** This computer's address on the local network, skipping VPN and container interfaces. */
-function lanAddress(): string {
-  const found = Object.entries(networkInterfaces())
-    .filter(([name]) => !/^(lo|docker|br-|veth|virbr|tailscale|tun|wg)/.test(name))
-    .flatMap(([, addresses]) => addresses ?? [])
-    .find((a) => a.family === 'IPv4' && !a.internal);
-  return found?.address ?? '';
+/** The address for the phone as a code in the terminal, so that nobody has to type it. */
+async function printCode(port: number): Promise<void> {
+  const lan = lanAddress();
+  if (!lan) return;
+  const url = `https://${lan}:${port}/`;
+  await loadRust(new Uint8Array(readFileSync(new URL('./src/core/bitstream_core.wasm', import.meta.url))));
+  console.log(`\n  Scan with the phone to open ${url}\n\n${terminalQr(qrModules(new TextEncoder().encode(url)))}\n`);
 }
 
-export default defineConfig(({ mode, command }) => ({
+/**
+ * A release is built once and runs on any computer: the pages ask host.js, which its server
+ * writes, for the address. It has no AirDrop, so the home page's tile for that stays out.
+ */
+function release(): Plugin {
+  return {
+    name: 'release',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (html) => ({
+        html: html.replace('<a class="route light"', '<a hidden class="route light"'),
+        tags: [{ tag: 'script', attrs: { src: './host.js' }, injectTo: 'head-prepend' }],
+      }),
+    },
+  };
+}
+
+export default defineConfig(({ mode, command, isSsrBuild }) => {
+  // With an authority of its own (server/cert.ts) there is no warning; without, a self-signed one.
+  const issued = mode === 'phone' ? issueCertificate(lanAddress()) : null;
+  PHONE.enabled = mode === 'phone';
+  const released = mode === 'release';
+  return {
+  ...(process.env.BITSTREAM_DATA ? { cacheDir: join(DATA, 'vite') } : {}),
+  ...(issued ? { preview: { https: { key: issued.key, cert: issued.cert } } } : {}),
   // Only for local phone testing: a build for hosting must not contain a private address.
   define: {
-    __LAN_ADDRESS__: JSON.stringify(mode === 'phone' ? lanAddress() : ''),
-    // A hosted build has no server to take them.
-    __SAVE_STATS__: JSON.stringify(mode === 'phone' || command === 'serve'),
-    __WIFI__: JSON.stringify(mode === 'phone'),
+    __LAN_ADDRESS__: released ? 'globalThis.BITSTREAM_LAN' : JSON.stringify(mode === 'phone' ? lanAddress() : ''),
+    __SAVE_STATS__: released ? 'globalThis.BITSTREAM_STATS' : JSON.stringify(!!STATS && (mode === 'phone' || command === 'serve')),
+    __WIFI__: JSON.stringify(mode === 'phone' || released),
   },
   // Relative paths, so the site works under any folder (for example GitHub Pages).
   base: './',
   // "phone" mode serves HTTPS with a self-signed certificate: iOS needs it for the camera.
-  plugins: [offline(mode !== 'phone'), protect(), saveStats(), ...(mode === 'phone' ? [wifi(), basicSsl()] : [])],
+  plugins: [
+    // The server's own bundle is not a site: it gets no worker and no host.js.
+    ...(isSsrBuild ? [] : [offline(mode !== 'phone' && !released)]),
+    wifi(issued?.ca),
+    ...(released && !isSsrBuild ? [release()] : []),
+    ...(mode === 'phone' && !issued ? [basicSsl()] : []),
+  ],
   // The development server can read the project folder; keep what was shared out of it.
   server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/shared/**'] } },
   worker: { format: 'es' },
-  build: {
-    target: 'es2022',
-    rollupOptions: { input: ['index.html', 'send.html', 'receive.html', 'wifi.html', 'airdrop.html'] },
-  },
-}));
+  ssr: { noExternal: true },
+  build: isSsrBuild
+    ? { target: 'node22', copyPublicDir: false }
+    : { target: 'es2022', rollupOptions: { input: ['index.html', 'send.html', 'receive.html', 'wifi.html', 'airdrop.html'] } },
+  };
+});

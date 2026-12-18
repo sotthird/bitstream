@@ -101,6 +101,11 @@ async function toggleAirdrop(): Promise<void> {
   const stop = running();
   if (!stop) saved = '';
   airdropButton.disabled = true;
+  if (!stop) {
+    // The server waits a moment before leaving Wi-Fi, so that connected devices hear of it.
+    airdropInfo.textContent = 'Telling connected devices…';
+    airdropInfo.hidden = false;
+  }
   const reply = await fetch(api(`airdrop/${stop ? 'stop' : 'start'}`), { method: 'POST' }).catch(() => null);
   if (reply?.ok) return refreshAirdrop();
   airdropInfo.textContent = 'That did not work. Run “sudo airdrop/install.sh” again.';

@@ -2,7 +2,7 @@ import { NOTE_TYPE } from '../core/note';
 import { MAX_TOTAL_LEN } from '../core/packet';
 import type { Matrix } from './encode.worker';
 import { createSender } from '../core/session';
-import { autoSettings, type Settings } from '../core/settings';
+import { autoSettings, SPEEDS, type Settings } from '../core/settings';
 import { $, formatSize, formatTime, keepAwake, remember } from './common';
 import { shrink } from './shrink';
 import { arrive, discard } from './morph';
@@ -11,10 +11,10 @@ import { enter, placeIcons, pressable } from './effects';
 const canvas = $<HTMLCanvasElement>('canvas');
 const stage = $('stage');
 const info = $('info');
-const block = $<HTMLSelectElement>('block');
-const fps = $<HTMLInputElement>('fps');
+const speed = $<HTMLInputElement>('speed');
+const showLink = $<HTMLButtonElement>('showLink');
+const notice = $('notice');
 const pause = $<HTMLButtonElement>('pause');
-const count = $<HTMLSelectElement>('count');
 const toggle = $<HTMLButtonElement>('toggle');
 const linkHint = $('linkHint');
 const text = $<HTMLTextAreaElement>('text');
@@ -24,10 +24,8 @@ pressable();
 placeIcons();
 remember(auto, 'auto');
 remember(original, 'original');
-remember(count, 'count');
-remember(block, 'block');
-remember(fps, 'fps');
-$('fpsValue').textContent = fps.value;
+remember(speed, 'speed');
+declare const __WIFI__: boolean;
 declare const __LAN_ADDRESS__: string;
 
 /** The Receive page, at an address the phone can reach. */
@@ -57,16 +55,23 @@ let seq = 0;
 let paused = false;
 /** False while the screen shows the link to the Receive page. */
 let sending = false;
+/** True while the link is shown again in the middle of a transfer, for a phone not there yet. */
+let linking = false;
+/** Said when only one of several chosen files is being sent. */
+let leftOut = '';
 /** When the next code is due to change. */
 let due = 0;
 let generation = 0;
 /** The automatic choice for the current file. */
 let chosenSettings: Settings | null = null;
 
+/** What the slider stands for. */
+const manual = (): Settings => SPEEDS[Number(speed.value) - 1]!;
+
 /** Codes per frame and frame rate in use: automatic, or as set by hand. */
 function current(): { count: number; fps: number } {
   if (auto.checked && chosenSettings) return chosenSettings;
-  return { count: Number(count.value), fps: Number(fps.value) };
+  return manual();
 }
 
 /** One code that holds the whole file can simply stay on screen. */
@@ -76,7 +81,7 @@ function still(): boolean {
 
 /** Redraws after the screen changed under a code that may not change again by itself. */
 function repaint(): void {
-  if (sending && shown.length) paint(shown);
+  if (sending && !linking && shown.length) paint(shown);
   else drawLink();
 }
 
@@ -139,7 +144,8 @@ async function load(): Promise<void> {
     const copy = original.checked ? null : await (smaller ??= shrink(chosen));
     const payload = copy ?? chosen;
     const bytes = new Uint8Array(await payload.arrayBuffer());
-    const size = auto.checked ? (length: number) => autoSettings(length).block : Number(block.value);
+    // The automatic choice depends on the packed length, which is known only here.
+    const size = auto.checked ? (length: number) => (chosenSettings = autoSettings(length)).block : manual().block;
     const next = await createSender(payload.name, payload.type, bytes, size);
     if (next.packedLength > MAX_TOTAL_LEN) throw new Error('File is too large');
     if (mine !== generation) return; // a newer choice won
@@ -168,6 +174,13 @@ function describe(): void {
   info.textContent =
     `${what} is ready (${formatSize(sendingSize)}). ` +
     (still() ? 'It fits in a single code.' : `It should take about ${formatTime(seconds)}.`);
+  // Over about a minute, Wi-Fi is the better way, where there is a server for it.
+  const slow = __WIFI__ && seconds > 60 && file.type !== NOTE_TYPE;
+  notice.textContent = [leftOut, slow ? 'Wi-Fi would take only seconds.' : ''].filter(Boolean).join(' ');
+  if (leftOut || slow) {
+    const link = Object.assign(document.createElement('a'), { href: './wifi.html', textContent: 'Use Wi-Fi' });
+    notice.append(' ', link);
+  }
   $('holdHint').textContent = still()
     ? 'On your iPhone, tap Start camera and point it at the code.'
     : codes === 2
@@ -177,6 +190,9 @@ function describe(): void {
 
 function show(transfer: boolean): void {
   sending = transfer;
+  linking = false;
+  showLink.textContent = 'Phone not ready?';
+  showLink.hidden = !transfer || !link;
   // The layout changes with this, so it comes before drawing to the new size.
   document.body.classList.toggle('sending', transfer);
   toggle.textContent = transfer ? 'Stop sending' : 'Start sending';
@@ -188,14 +204,14 @@ function show(transfer: boolean): void {
 }
 
 function drawLink(): void {
-  if (sending || !link) return;
+  if ((sending && !linking) || !link) return;
   if (linkMatrix) paint([linkMatrix]);
   else if (linkId < 0) linkId = encode(new TextEncoder().encode(link.href));
 }
 
 /** Draws the codes side by side, each with its own white margin. */
 function paint(codes: Matrix[]): void {
-  if (sending !== (codes[0] !== linkMatrix)) return;
+  if ((sending && !linking) !== (codes[0] !== linkMatrix)) return;
   const quiet = 4;
   const cell = codes[0]!.size + quiet * 2;
   const ratio = window.devicePixelRatio || 1;
@@ -233,7 +249,7 @@ function tick(now: number): void {
   // Each code changes fps times a second; with two they take turns, half an interval apart.
   const interval = 1000 / (rate * codes);
   // Half a display frame of slack, so the rate does not round down.
-  if (sending && !paused && sender && now >= due - 8 && !(still() && shown.length)) {
+  if (sending && !linking && !paused && sender && now >= due - 8 && !(still() && shown.length)) {
     // A full screen at first, then one code at a time.
     const needed = shown.length < codes ? codes : 1;
     const next = queue.slice(0, needed);
@@ -253,8 +269,9 @@ function tick(now: number): void {
 }
 requestAnimationFrame(tick);
 
-function choose(chosen: File | undefined): void {
+function choose(chosen: File | undefined, others = 0): void {
   if (!chosen) return;
+  leftOut = others ? `Only ${chosen.name} is being sent: one file at a time goes by code, so ${others} more ${others === 1 ? 'was' : 'were'} left out.` : '';
   file = chosen;
   smaller = null;
   startWhenReady = true;
@@ -272,14 +289,17 @@ text.addEventListener('keydown', (e) => {
 document.addEventListener('paste', (e) => {
   if (e.target === text) return;
   const pasted = e.clipboardData?.files[0];
-  if (pasted) return choose(pasted);
+  if (pasted) return choose(pasted, e.clipboardData!.files.length - 1);
   const words = e.clipboardData?.getData('text/plain');
   if (words) {
     text.value = words;
     sendText();
   }
 });
-$<HTMLInputElement>('file').addEventListener('change', (e) => choose((e.target as HTMLInputElement).files?.[0]));
+$<HTMLInputElement>('file').addEventListener('change', (e) => {
+  const { files } = e.target as HTMLInputElement;
+  choose(files?.[0], (files?.length ?? 1) - 1);
+});
 // A file can be dropped anywhere on the page, also while another is being sent.
 document.addEventListener('dragover', (e) => {
   if (!e.dataTransfer?.types.includes('Files')) return;
@@ -293,17 +313,16 @@ document.addEventListener('drop', (e) => {
   document.body.classList.remove('dragging');
   if (!e.dataTransfer?.files.length) return;
   e.preventDefault();
-  choose(e.dataTransfer.files[0]);
+  choose(e.dataTransfer.files[0], e.dataTransfer.files.length - 1);
 });
-block.addEventListener('change', () => void load());
+speed.addEventListener('change', () => void load());
 original.addEventListener('change', () => void load());
-count.addEventListener('change', () => {
-  restart();
-  describe();
-});
-fps.addEventListener('input', () => {
-  $('fpsValue').textContent = fps.value;
-  describe();
+showLink.addEventListener('click', () => {
+  linking = !linking;
+  showLink.textContent = linking ? 'Back to the file' : 'Phone not ready?';
+  if (linking) $('holdHint').textContent = 'Scan this with the iPhone’s Camera app, then choose Back to the file.';
+  else describe();
+  repaint();
 });
 pause.addEventListener('click', () => {
   paused = !paused;

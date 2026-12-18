@@ -4,7 +4,7 @@ import { $, formatSize, formatTime, keepAwake } from './common';
 import { blocks } from './blocks';
 import { icon, placeIcons, pop, pressable, slideIn } from './effects';
 import { arrive, discard } from './morph';
-import { api, device, findKey, hasAccess, hasToken, refreshFiles, setToken, whenLost } from './shelf';
+import { api, device, findKey, hasAccess, hasToken, refreshFiles, setAway, setToken, whenLost } from './shelf';
 
 /** True only when this computer's own server, which has the shelf, serves the page. */
 declare const __WIFI__: boolean;
@@ -17,6 +17,10 @@ const uploadInfo = $('uploadInfo');
 const files = $<HTMLUListElement>('files');
 
 let uploading = false;
+/** Set by the Cancel button, until the next send. */
+let cancelled = false;
+const requests = new Set<XMLHttpRequest>();
+const cancelButton = $<HTMLButtonElement>('cancel');
 /** Set when the home page's picture is on its way to becoming the code below. */
 const settle = __WIFI__ && __LAN_ADDRESS__ ? arrive() : (discard(), null);
 /** Called once the page is showing everything, so that the pieces of home have somewhere to land. */
@@ -55,7 +59,11 @@ function upload(file: File, offer: string, onProgress: (sent: number) => void): 
     const request = new XMLHttpRequest();
     request.open('POST', api('wifi/files', { name: file.name, size: String(file.size), ...(offer ? { offer } : {}) }));
     request.upload.onprogress = ({ loaded }) => onProgress(loaded);
-    request.onloadend = () => resolve(request.status === 201 ? null : request.status === 413 ? 'is over the 2 GB limit' : 'could not be added');
+    request.onloadend = () => {
+      requests.delete(request);
+      resolve(request.status === 201 ? null : request.status === 413 ? 'is over the 2 GB limit' : 'could not be added');
+    };
+    requests.add(request);
     request.send(file);
   });
 }
@@ -78,7 +86,7 @@ async function offer(chosen: File[]): Promise<string | null> {
   }
   const { id } = (await made.json()) as { id: string };
   uploadInfo.textContent = 'Waiting for the computer to accept…';
-  for (let waited = 0; waited < 125; waited++) {
+  for (let waited = 0; waited < 125 && !cancelled; waited++) {
     const reply = await fetch(api('wifi/offers', { id })).catch(() => null);
     const { state } = reply?.ok ? ((await reply.json()) as { state: string }) : { state: 'pending' };
     if (state === 'approved') return id;
@@ -88,7 +96,7 @@ async function offer(chosen: File[]): Promise<string | null> {
     }
     await sleep(1000);
   }
-  uploadInfo.textContent = 'No answer from the computer.';
+  uploadInfo.textContent = cancelled ? 'Cancelled.' : 'No answer from the computer.';
   return null;
 }
 
@@ -98,6 +106,8 @@ const AT_ONCE = 3;
 async function add(chosen: File[]): Promise<void> {
   if (uploading || !chosen.length) return;
   uploading = true;
+  cancelled = false;
+  cancelButton.hidden = false;
   input.disabled = true;
   progress.value = 0;
   progress.hidden = false;
@@ -105,8 +115,9 @@ async function add(chosen: File[]): Promise<void> {
   awake();
   // This computer sends as it likes; another device has to be accepted first.
   const accepted = hasToken() ? await offer(chosen) : '';
-  if (accepted !== null) await send(chosen, accepted);
+  if (accepted !== null && !cancelled) await send(chosen, accepted);
   uploading = false;
+  cancelButton.hidden = true;
   input.disabled = false;
   input.value = '';
   progress.hidden = true;
@@ -129,7 +140,7 @@ async function send(chosen: File[], accepted: string): Promise<void> {
   };
   let next = 0;
   const worker = async () => {
-    while (next < chosen.length) {
+    while (next < chosen.length && !cancelled) {
       const i = next++;
       const file = chosen[i]!;
       const failure = await upload(file, accepted, (n) => {
@@ -151,6 +162,7 @@ async function send(chosen: File[], accepted: string): Promise<void> {
   const seconds = (performance.now() - started) / 1000;
   const bytes = chosen.reduce((sum, f, i) => sum + (sent[i] === f.size ? f.size : 0), 0);
   const how = `${formatSize(bytes)} in ${formatTime(seconds)}`;
+  if (cancelled) return void (uploadInfo.textContent = added ? `Cancelled. ${added} added before that.` : 'Cancelled.');
   uploadInfo.textContent = failed.length
     ? `${added ? `${added} added (${how}). ` : ''}Not added: ${failed.join('; ')}.`
     : chosen.length > 1
@@ -158,6 +170,10 @@ async function send(chosen: File[], accepted: string): Promise<void> {
       : `${chosen[0]!.name} added: ${how}.`;
 }
 
+cancelButton.addEventListener('click', () => {
+  cancelled = true;
+  requests.forEach((request) => request.abort());
+});
 input.addEventListener('change', () => void add([...(input.files ?? [])]));
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => {
@@ -267,64 +283,168 @@ function watchNodes(computer: boolean, run: () => void): void {
   void tick();
 }
 
+interface Asks {
+  connects: { id: string; name: string; address: string }[];
+  offers: { id: string; name: string; address: string; files: { name: string; size: number }[] }[];
+}
+
+/** Says that someone is waiting, to a person who is looking at something else. */
+function announce(words: string): void {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const note = new Notification('Bitstream is asking', { body: words, tag: 'bitstream-ask' });
+    note.onclick = () => (window.focus(), note.close());
+  } catch {
+    // Some browsers allow these from a service worker only; the tab's title still changes.
+  }
+}
+
+/** A tick box with its words, for the card that asks about a new device. */
+function choice(words: string): [HTMLLabelElement, HTMLInputElement] {
+  const label = document.createElement('label');
+  label.className = 'check';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  label.append(box, words);
+  return [label, box];
+}
+
+function askCard(kind: 'connect' | 'offer', id: string, words: string, lines: string[], answered: () => void): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'ask';
+  card.setAttribute('role', 'alert');
+  const text = document.createElement('p');
+  text.textContent = words;
+  const files = document.createElement('ul');
+  files.replaceChildren(...lines.map((line) => Object.assign(document.createElement('li'), { textContent: line })));
+  const [trustRow, trust] = choice('Trust this device, also after a restart');
+  const [alwaysRow, always] = choice('Also take its files without asking');
+  always.disabled = true;
+  trust.addEventListener('change', () => {
+    always.disabled = !trust.checked;
+    if (!trust.checked) always.checked = false;
+  });
+  const bar = document.createElement('div');
+  bar.className = 'toolbar';
+  const buttons = [['Accept', '1', 'accept'], ['Decline', '0', 'decline']] as const;
+  bar.append(
+    ...buttons.map(([label, accept, symbol]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = accept === '1' ? 'primary big' : 'big';
+      button.append(icon(symbol), label);
+      button.addEventListener('click', async () => {
+        card.querySelectorAll('button').forEach((b) => (b.disabled = true));
+        const kept = { trust: trust.checked ? '1' : '0', always: always.checked ? '1' : '0' };
+        await fetch(api('wifi/answer', { kind, id, accept, ...(kind === 'connect' ? kept : {}) }), { method: 'POST' }).catch(() => null);
+        answered();
+      });
+      return button;
+    }),
+  );
+  card.append(text, ...(lines.length ? [files] : []), ...(kind === 'connect' ? [trustRow, alwaysRow] : []), bar);
+  return card;
+}
+
+/** The devices that stay connected, each with a way to forget it. */
+async function showTrusted(): Promise<void> {
+  const reply = await fetch(api('wifi/trusted')).catch(() => null);
+  if (!reply?.ok) return;
+  const trusted = (await reply.json()) as { id: string; name: string; always: boolean }[];
+  $('trustedCard').hidden = !trusted.length;
+  $('trusted').replaceChildren(
+    ...trusted.map(({ id, name, always }) => {
+      const item = document.createElement('li');
+      const row = document.createElement('div');
+      row.className = 'node';
+      const label = document.createElement('span');
+      const strong = Object.assign(document.createElement('strong'), { textContent: name });
+      const detail = Object.assign(document.createElement('small'), { textContent: always ? 'Files taken without asking' : 'Files asked about' });
+      label.append(strong, detail);
+      const forget = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove' });
+      forget.addEventListener('click', async () => {
+        await fetch(api('wifi/revoke', { id }), { method: 'POST' }).catch(() => null);
+        await showTrusted();
+      });
+      row.append(label, forget);
+      item.append(row);
+      return item;
+    }),
+  );
+}
+
 /** On the computer: what other devices ask for is put to the person here, to accept or not. */
 function watchAsks(): void {
   const box = $('asks');
-  let shown = '';
-  interface Asks {
-    connects: { id: string; name: string; address: string }[];
-    offers: { id: string; name: string; address: string; files: { name: string; size: number }[] }[];
-  }
-  const tick = async () => {
-    if (document.visibilityState === 'visible') {
-      const reply = await fetch(api('wifi/requests')).catch(() => null);
-      const text = reply?.ok ? await reply.text() : '';
-      if (text && text !== shown) {
-        shown = text;
-        const asks = JSON.parse(text) as Asks;
-        const cards = [
-          ...asks.connects.map((c) => ask('connect', c.id, `${c.name} (${c.address}) wants to connect.`, [])),
-          ...asks.offers.map((o) => {
-            const names = o.files.slice(0, 4).map((f) => f.name);
-            if (o.files.length > 4) names.push(`and ${o.files.length - 4} more`);
-            const total = o.files.reduce((sum, f) => sum + f.size, 0);
-            return ask('offer', o.id, `${o.name} (${o.address}) wants to send ${formatSize(total)}:`, names);
-          }),
-        ];
-        box.hidden = !cards.length;
-        box.replaceChildren(...cards);
-        if (cards.length) pop(box);
-      }
+  const title = document.title;
+  const notify = $<HTMLButtonElement>('notify');
+  notify.hidden = !('Notification' in window) || Notification.permission !== 'default';
+  notify.addEventListener('click', () => void Notification.requestPermission().then(() => (notify.hidden = true)));
+  /** Cards by what they ask, so that a new request does not clear the ticks on another. */
+  const cards = new Map<string, HTMLElement>();
+  let checking = false;
+  const check = async () => {
+    if (checking) return;
+    checking = true;
+    const reply = await fetch(api('wifi/requests')).catch(() => null);
+    checking = false;
+    if (!reply?.ok) return;
+    const asks = (await reply.json()) as Asks;
+    const wanted = new Map<string, () => HTMLElement>();
+    const answered = () => void check();
+    for (const c of asks.connects) {
+      wanted.set(c.id, () => {
+        const words = `${c.name} (${c.address}) wants to connect.`;
+        announce(words);
+        return askCard('connect', c.id, words, [], () => (answered(), setTimeout(() => void showTrusted(), 500)));
+      });
     }
-    setTimeout(tick, 1000);
+    for (const o of asks.offers) {
+      wanted.set(o.id, () => {
+        const names = o.files.slice(0, 4).map((f) => f.name);
+        if (o.files.length > 4) names.push(`and ${o.files.length - 4} more`);
+        const words = `${o.name} (${o.address}) wants to send ${formatSize(o.files.reduce((sum, f) => sum + f.size, 0))}:`;
+        announce(words);
+        return askCard('offer', o.id, words, names, answered);
+      });
+    }
+    for (const [id, card] of cards) if (!wanted.has(id)) (cards.delete(id), card.remove());
+    for (const [id, make] of wanted) {
+      if (cards.has(id)) continue;
+      const card = make();
+      cards.set(id, card);
+      box.append(card);
+      box.hidden = false;
+      pop(card);
+    }
+    box.hidden = !cards.size;
+    document.title = cards.size ? 'Accept? · Bitstream' : title;
   };
-  const ask = (kind: 'connect' | 'offer', id: string, words: string, lines: string[]) => {
-    const card = document.createElement('div');
-    card.className = 'ask';
-    card.setAttribute('role', 'alert');
-    const text = document.createElement('p');
-    text.textContent = words;
-    const files = document.createElement('ul');
-    files.replaceChildren(...lines.map((line) => Object.assign(document.createElement('li'), { textContent: line })));
-    const bar = document.createElement('div');
-    bar.className = 'toolbar';
-    const buttons = [['Accept', '1', 'accept'], ['Decline', '0', 'decline']] as const;
-    bar.append(
-      ...buttons.map(([label, accept, symbol]) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = accept === '1' ? 'primary big' : 'big';
-        button.append(icon(symbol), label);
-        button.addEventListener('click', async () => {
-          card.querySelectorAll('button').forEach((b) => (b.disabled = true));
-          await fetch(api('wifi/answer', { kind, id, accept }), { method: 'POST' }).catch(() => null);
-          shown = '';
-        });
-        return button;
-      }),
-    );
-    card.append(text, ...(lines.length ? [files] : []), bar);
-    return card;
+  // Kept going while the tab is hidden: a phone is waiting for the answer.
+  new Worker(new URL('./tick.worker.ts', import.meta.url), { type: 'module' }).onmessage = () => void check();
+  void check();
+  void showTrusted();
+}
+
+/** On a phone: says why the computer has gone quiet while it receives by AirDrop. */
+function watchAway(): void {
+  const banner = $('away');
+  let until = 0;
+  const tick = async () => {
+    // Out of reach is expected while it is away, and the countdown goes on by itself.
+    const reply = await fetch('api/away').catch(() => null);
+    if (reply?.ok) {
+      const { seconds } = (await reply.json()) as { seconds: number };
+      until = seconds ? performance.now() + seconds * 1000 : 0;
+    }
+    const left = Math.ceil((until - performance.now()) / 1000);
+    banner.hidden = left <= 0;
+    setAway(left > 0);
+    if (left > 0) {
+      $('status').hidden = true;
+      banner.textContent = `The computer is receiving by AirDrop and is off Wi-Fi. Back within ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.`;
+    }
+    setTimeout(tick, 1500);
   };
   void tick();
 }
@@ -363,6 +483,7 @@ async function start(): Promise<void> {
   } else {
     // Only a computer has the pieces of the home page to land on.
     discard();
+    watchAway();
     whenLost(() => {
       say('The computer no longer knows this device. Choose it below to connect again.');
     });

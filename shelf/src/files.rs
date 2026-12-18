@@ -43,6 +43,19 @@ pub fn list(folder: &Path) -> Vec<SharedFile> {
     files
 }
 
+/// Removes one listed file. Nothing outside the folder, hidden in it, or that is not a plain file.
+pub fn delete(folder: &Path, name: &str) -> bool {
+    let path = folder.join(name);
+    !name.starts_with('.') && name == safe_name(name) && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && fs::remove_file(path).is_ok()
+}
+
+/// Shows the folder in the desktop's file manager.
+pub fn open(folder: &Path) -> bool {
+    let program = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    // Waited for on a thread of its own, so that no finished process is left behind.
+    std::process::Command::new(program).arg(folder).spawn().map(|mut child| std::thread::spawn(move || child.wait())).is_ok()
+}
+
 /// Gives the upload its name, or the next free one: nothing is ever written over.
 fn keep(folder: &Path, partial: &Path, name: &str) -> std::io::Result<String> {
     let (stem, extension) = match name.rfind('.') {

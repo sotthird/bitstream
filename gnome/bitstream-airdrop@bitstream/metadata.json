@@ -1,0 +1,7 @@
+{
+  "uuid": "bitstream-airdrop@bitstream",
+  "name": "Bitstream AirDrop",
+  "description": "Receive from an iPhone by AirDrop, from the top bar.",
+  "shell-version": ["50"],
+  "version": 1
+}

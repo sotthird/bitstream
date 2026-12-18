@@ -1,4 +1,4 @@
-import { qrEncode } from './rust';
+import { qrEncode } from './rust.ts';
 
 export interface Modules {
   size: number;

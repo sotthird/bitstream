@@ -94,6 +94,8 @@ function transform(layer: HTMLElement, page: Page): void {
     return { old, next, a: old.getBoundingClientRect(), b: next.getBoundingClientRect(), look: getComputedStyle(old), goal: getComputedStyle(next) };
   });
   for (const { old, a, b, look, goal } of boxes) {
+    // A release has no AirDrop tile: there is nothing to move from.
+    if (!a.width) continue;
     const start = { backgroundColor: look.backgroundColor, borderColor: look.borderTopColor, color: look.color };
     Object.assign(old.style, { position: 'fixed', margin: '0', boxSizing: 'border-box', overflow: 'hidden', transition: 'none' });
     old.animate(
