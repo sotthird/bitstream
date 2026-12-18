@@ -10,7 +10,7 @@ by SEEMOO Lab. The licence text is in [../LICENSE](../LICENSE).
 
 - `crates/luftlift-rs/src/server.rs`: an incoming transfer can be accepted through files that
   Bitstream's AirDrop page reads and answers, instead of a desktop notification.
-- `crates/filin-rs` is unchanged. The tray application is left out, so `Cargo.toml` and
+- `crates/filin-rs` was unchanged at first (see the security changes below). The tray application is left out, so `Cargo.toml` and
   `Cargo.lock` no longer list it.
 - `airdropd.sh`: join errors are logged, joining the network is given longer, a failure prints
   diagnostics, a failed hand-back of the Wi-Fi card is no longer hidden, and per-user override
@@ -29,3 +29,6 @@ by SEEMOO Lab. The licence text is in [../LICENSE](../LICENSE).
   to read it (`Access-Control-Allow-Origin: *` is gone), refuses requests from browsers and
   non-local host names, and limits request size and wait.
 - `crates/luftlift-rs/src/http.rs`: a 403 is sent with its reason.
+- `crates/filin-rs/src/lib.rs`: the loopback status API refuses requests from browsers and
+  non-local host names (DNS rebinding) and limits request size and wait; the peer table keeps at
+  most 256 peers; a sync frame claiming more than a whole period no longer wraps the clock.
